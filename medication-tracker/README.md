@@ -43,8 +43,17 @@ npm run build     # genera la app en dist/
 npm run preview   # sirve dist/ para probarla
 ```
 
-Para instalarla en el celular, publica la carpeta `dist/` en cualquier hosting estático con HTTPS
-(GitHub Pages, Netlify, Vercel…) y ábrela desde el teléfono:
+### Publicación automática (GitHub Pages)
+
+El flujo `.github/workflows/deploy-pages.yml` compila la app y la publica en la rama `gh-pages`
+cada vez que cambia `medication-tracker/`. La app queda en:
+
+**https://swarenman.github.io/GitFlow-en-Github/**
+
+(La primera vez: *Settings → Pages → Source: Deploy from a branch → `gh-pages` / root*.)
+
+Para instalarla en el celular, abre ese enlace (o cualquier hosting estático con HTTPS donde
+publiques `dist/`) desde el teléfono:
 
 - **Android (Chrome)**: menú ⋮ → *Instalar app*.
 - **iPhone (Safari)**: Compartir → *Agregar a pantalla de inicio*.

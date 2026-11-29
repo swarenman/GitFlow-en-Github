@@ -1,0 +1,50 @@
+# Publica la app "Mi Botiquín" en GitHub Pages (rama gh-pages)
+# cada vez que cambia la carpeta medication-tracker/.
+name: Publicar Mi Botiquín
+
+on:
+  push:
+    branches: [main, develop, claude/medication-tracker-app-0f34x8]
+    paths:
+      - 'medication-tracker/**'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: medication-tracker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: medication-tracker/package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar
+        run: |
+          npm run build
+          touch dist/.nojekyll
+
+      - name: Publicar en la rama gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: medication-tracker/dist
+          publish_branch: gh-pages
+          force_orphan: true
+          commit_message: 'Publicar Mi Botiquín'
