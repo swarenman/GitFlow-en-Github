@@ -1,16 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Camera, Check, ImagePlus, Loader2, ScanText, Trash2, CalendarCheck, Sparkles,
+  ArrowLeft, Camera, Check, ImagePlus, Loader2, ScanText, Trash2, CalendarCheck, Sparkles, Search,
+  BadgeCheck, CircleAlert, RefreshCw, ExternalLink,
 } from 'lucide-react';
 import { FormIcon, usePhotoURL } from '../components/ui.jsx';
+import DateScanner from '../components/DateScanner.jsx';
 import { compressImage } from '../lib/image.js';
-import { readExpiryFromImage } from '../lib/ocr.js';
+import { readPackageText } from '../lib/ocr.js';
+import { analyzePackageText } from '../lib/identify.js';
+import { downloadPhoto, getMedicationInfo, searchMedications } from '../lib/cima.js';
 import { formatDate, relativeExpiry } from '../lib/dates.js';
 import { emptyMed, FORMS, INFO_FIELDS } from '../lib/meds.js';
 import { goBack } from '../lib/router.js';
 
 const STEPS = ['Foto y nombre', 'Vencimiento', 'Información'];
 const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const AUTO_FIELDS = ['name', 'officialName', 'activeIngredient', 'dosage', 'form', 'category', 'description', 'uses', 'contraindications', 'posology', 'sideEffects', 'prospectoUrl', 'source'];
 
 function splitDate(iso) {
   if (!iso) return { y: '', m: '', d: '' };
@@ -32,7 +37,10 @@ export default function FormScreen({ initial, onSave }) {
   const [step, setStep] = useState(0);
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Estado de la identificación automática (se conserva al cambiar de paso).
+  const [ident, setIdent] = useState({ state: 'idle' });
   const set = (k, v) => setMed((p) => ({ ...p, [k]: v }));
+  const patch = (obj) => setMed((p) => ({ ...p, ...obj }));
 
   const nameError = touched && !med.name.trim() ? 'Escribe el nombre del medicamento' : '';
 
@@ -53,7 +61,8 @@ export default function FormScreen({ initial, onSave }) {
       return;
     }
     setSaving(true);
-    await onSave({ ...med, name: med.name.trim() });
+    const { _userPhoto, _officialPhoto, ...clean } = med;
+    await onSave({ ...clean, name: med.name.trim() });
   };
 
   return (
@@ -89,7 +98,9 @@ export default function FormScreen({ initial, onSave }) {
       </div>
 
       <div className="form-body">
-        {step === 0 && <StepPhoto med={med} set={set} nameError={nameError} />}
+        {step === 0 && (
+          <StepPhoto med={med} set={set} patch={patch} setMed={setMed} nameError={nameError} ident={ident} setIdent={setIdent} editing={editing} />
+        )}
         {step === 1 && <StepExpiry med={med} set={set} />}
         {step === 2 && <StepInfo med={med} set={set} />}
       </div>
@@ -112,7 +123,7 @@ export default function FormScreen({ initial, onSave }) {
   );
 }
 
-/* ---------------- Paso 1: foto + datos básicos ---------------- */
+/* ---------------- Paso 1: foto + identificación automática ---------------- */
 
 function PhotoPicker({ onPick, children, camera = true, className = 'btn btn-tonal' }) {
   const ref = useRef();
@@ -137,9 +148,91 @@ function PhotoPicker({ onPick, children, camera = true, className = 'btn btn-ton
   );
 }
 
-function StepPhoto({ med, set, nameError }) {
+function StepPhoto({ med, set, patch, setMed, nameError, ident, setIdent, editing }) {
   const url = usePhotoURL(med.photo);
-  const pick = async (file) => set('photo', await compressImage(file));
+  const [query, setQuery] = useState('');
+
+  const runSearch = async (q, hints = ident.hints || {}) => {
+    if (!q || q.trim().length < 3) return;
+    setQuery(q);
+    setIdent((s) => ({ ...s, state: 'searching', hints }));
+    try {
+      let results = await searchMedications(q, hints);
+      // Si la primera palabra no da resultados, prueba con las siguientes leídas del envase.
+      for (const alt of (hints.queries || []).filter((x) => x !== q)) {
+        if (results.length) break;
+        results = await searchMedications(alt, hints);
+        if (results.length) setQuery(alt);
+      }
+      setIdent((s) => ({ ...s, state: 'results', results }));
+    } catch (e) {
+      setIdent((s) => ({ ...s, state: 'error', error: e.message }));
+    }
+  };
+
+  const identify = async (photo) => {
+    setIdent({ state: 'reading', progress: 0 });
+    try {
+      const onProgress = (p) => setIdent({ state: 'reading', progress: p });
+      let read = await readPackageText(photo, { onProgress });
+      let hints = analyzePackageText(read);
+      if (hints.queries.length < 2 || !hints.dosage) {
+        // Segunda lectura a color (algunos envases se leen mejor así) y combinamos.
+        const color = await readPackageText(photo, { gray: false });
+        read = { text: `${read.text}\n${color.text}`, words: [...read.words, ...color.words] };
+        hints = analyzePackageText(read);
+      }
+      if (hints.dates[0] && !med.expiryDate) set('expiryDate', hints.dates[0]);
+      if (!hints.queries.length) {
+        setIdent({ state: 'results', results: [], hints, noText: true });
+        return;
+      }
+      await runSearch(hints.queries[0], hints);
+    } catch (e) {
+      console.error(e);
+      setIdent({
+        state: 'error',
+        error: navigator.onLine
+          ? 'No pudimos leer el envase. Escribe el nombre y toca Buscar.'
+          : 'Sin conexión a internet. Conéctate para identificar el medicamento, o complétalo a mano.',
+      });
+    }
+  };
+
+  const pick = async (file) => {
+    const photo = await compressImage(file);
+    patch({ photo, _userPhoto: photo, _officialPhoto: null });
+    if (!editing || !med.name) identify(photo);
+  };
+
+  const choose = async (result) => {
+    setIdent((s) => ({ ...s, state: 'loading', chosen: result }));
+    try {
+      const info = await getMedicationInfo(result.id);
+      const { officialPhotoUrl, requiresPrescription, ...fields } = info;
+      const update = {};
+      for (const k of AUTO_FIELDS) if (fields[k]) update[k] = fields[k];
+      if (!update.dosage && ident.hints?.dosage) update.dosage = ident.hints.dosage;
+      patch(update);
+      let official = null;
+      if (officialPhotoUrl) {
+        try {
+          official = await compressImage(await downloadPhoto(officialPhotoUrl));
+        } catch {
+          /* sin foto oficial */
+        }
+      }
+      setMed((p) => ({
+        ...p,
+        _officialPhoto: official,
+        _userPhoto: p._userPhoto || p.photo,
+        photo: official || p.photo,
+      }));
+      setIdent((s) => ({ ...s, state: 'filled', requiresPrescription }));
+    } catch (e) {
+      setIdent((s) => ({ ...s, state: 'error', error: e.message }));
+    }
+  };
 
   return (
     <>
@@ -150,8 +243,8 @@ function StepPhoto({ med, set, nameError }) {
             <img src={url} alt="Foto del medicamento" />
           ) : (
             <div className="photo-empty">
-              <FormIcon form={med.form} size={40} />
-              <span>Toma una foto clara del envase para reconocerlo rápido</span>
+              <Sparkles size={36} />
+              <span>Toma una foto del <strong>frente de la caja</strong> y completaremos los datos automáticamente</span>
             </div>
           )}
         </div>
@@ -163,23 +256,50 @@ function StepPhoto({ med, set, nameError }) {
             <ImagePlus size={20} aria-hidden="true" /> Galería
           </PhotoPicker>
           {url && (
-            <button className="icon-btn outlined" onClick={() => set('photo', null)} aria-label="Quitar foto">
+            <button
+              className="icon-btn outlined"
+              onClick={() => patch({ photo: null, _userPhoto: null, _officialPhoto: null })}
+              aria-label="Quitar foto"
+            >
               <Trash2 size={20} />
             </button>
           )}
         </div>
+        {med._officialPhoto && med._userPhoto && <PhotoChooser med={med} set={set} />}
       </section>
+
+      <IdentifyPanel
+        ident={ident}
+        query={query}
+        setQuery={setQuery}
+        onSearch={(q) => runSearch(q)}
+        onChoose={choose}
+        onRetry={() => (med._userPhoto || med.photo) && identify(med._userPhoto || med.photo)}
+        onDismiss={() => setIdent({ state: 'idle' })}
+        hasPhoto={Boolean(med._userPhoto || med.photo)}
+      />
 
       <section className="field-group">
         <Field label="Nombre del medicamento" required error={nameError} id="f-name">
-          <input
-            id="f-name"
-            value={med.name}
-            onChange={(e) => set('name', e.target.value)}
-            placeholder="Ej: Paracetamol"
-            autoComplete="off"
-            aria-invalid={Boolean(nameError)}
-          />
+          <div className="input-action">
+            <input
+              id="f-name"
+              value={med.name}
+              onChange={(e) => set('name', e.target.value)}
+              placeholder="Ej: Paracetamol"
+              autoComplete="off"
+              aria-invalid={Boolean(nameError)}
+            />
+            <button
+              type="button"
+              className="btn btn-tonal sm"
+              onClick={() => runSearch(med.name)}
+              disabled={med.name.trim().length < 3}
+              aria-label="Buscar información del medicamento"
+            >
+              <Search size={18} aria-hidden="true" /> Buscar
+            </button>
+          </div>
         </Field>
         <div className="row">
           <Field label="Principio activo" id="f-active">
@@ -210,16 +330,147 @@ function StepPhoto({ med, set, nameError }) {
   );
 }
 
+function PhotoChooser({ med, set }) {
+  const official = usePhotoURL(med._officialPhoto);
+  const mine = usePhotoURL(med._userPhoto);
+  const options = [
+    { key: '_officialPhoto', label: 'Imagen oficial', src: official },
+    { key: '_userPhoto', label: 'Mi foto', src: mine },
+  ];
+  return (
+    <div className="photo-chooser" role="radiogroup" aria-label="Imagen a guardar">
+      {options.map((o) => {
+        const selected = med.photo === med[o.key];
+        return (
+          <button key={o.key} role="radio" aria-checked={selected} className={`photo-option ${selected ? 'selected' : ''}`} onClick={() => set('photo', med[o.key])}>
+            {o.src && <img src={o.src} alt="" />}
+            <span>{selected && <Check size={14} aria-hidden="true" />} {o.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, onDismiss, hasPhoto }) {
+  if (ident.state === 'idle') return null;
+
+  if (ident.state === 'reading' || ident.state === 'searching' || ident.state === 'loading') {
+    const label =
+      ident.state === 'reading'
+        ? `Leyendo el envase… ${Math.round((ident.progress || 0) * 100)}%`
+        : ident.state === 'searching'
+          ? `Buscando "${query}" en la base oficial…`
+          : `Descargando la información de ${ident.chosen?.name || 'tu medicamento'}…`;
+    return (
+      <section className="field-group identify" role="status">
+        <div className="identify-head">
+          <Loader2 className="spin" size={22} aria-hidden="true" />
+          <span>{label}</span>
+        </div>
+        {ident.state === 'reading' && <div className="progress"><div style={{ width: `${(ident.progress || 0) * 100}%` }} /></div>}
+      </section>
+    );
+  }
+
+  if (ident.state === 'filled') {
+    return (
+      <section className="field-group identify success" role="status">
+        <div className="identify-head">
+          <BadgeCheck size={22} aria-hidden="true" />
+          <div>
+            <strong>¡Listo! Completamos los datos de {ident.chosen?.name}.</strong>
+            <p className="help">
+              Información oficial de CIMA (AEMPS). Revisa que coincida con tu caja; puedes editar cualquier campo.
+              {ident.requiresPrescription ? ' Este medicamento requiere receta.' : ''}
+            </p>
+          </div>
+        </div>
+        <button className="text-btn" onClick={() => onSearch(query || ident.chosen?.name)}>
+          <RefreshCw size={16} aria-hidden="true" /> No es este, elegir otro
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="field-group identify">
+      {ident.state === 'error' ? (
+        <div className="identify-head warn">
+          <CircleAlert size={22} aria-hidden="true" />
+          <span>{ident.error}</span>
+        </div>
+      ) : (
+        <h2 className="section-title">
+          {ident.results?.length ? '¿Cuál es tu medicamento?' : ident.noText ? 'No pudimos leer el nombre en la foto' : `Sin resultados para "${query}"`}
+        </h2>
+      )}
+
+      <form
+        className="input-action"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSearch(query);
+        }}
+      >
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Nombre o principio activo (ej: ibuprofeno)"
+          aria-label="Buscar medicamento"
+          enterKeyHint="search"
+        />
+        <button className="btn btn-primary sm" type="submit" disabled={query.trim().length < 3}>
+          <Search size={18} aria-hidden="true" /> Buscar
+        </button>
+      </form>
+
+      {ident.results?.length > 0 && (
+        <ul className="result-list">
+          {ident.results.slice(0, 8).map((r) => (
+            <li key={r.id}>
+              <button className="result" onClick={() => onChoose(r)}>
+                <span className="result-thumb">{r.thumb ? <img src={r.thumb} alt="" loading="lazy" /> : <FormIcon form="otro" size={22} />}</span>
+                <span className="result-body">
+                  <span className="result-name">{r.name}</span>
+                  <span className="result-meta">{[r.dosage, r.form && r.form.toLowerCase()].filter(Boolean).join(' · ')}</span>
+                  <span className="result-lab">{r.lab}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <p className="help">
+        Si tu marca no aparece (la base es de España), busca por el <strong>principio activo</strong>, por ejemplo "paracetamol".
+      </p>
+      <div className="row">
+        {hasPhoto && ident.state === 'error' && (
+          <button className="btn btn-tonal grow" onClick={onRetry}>
+            <RefreshCw size={18} aria-hidden="true" /> Reintentar
+          </button>
+        )}
+        <button className="btn btn-outline grow" onClick={onDismiss}>Completar a mano</button>
+      </div>
+    </section>
+  );
+}
+
 /* ---------------- Paso 2: fecha de vencimiento ---------------- */
 
 function StepExpiry({ med, set }) {
   const [parts, setParts] = useState(() => splitDate(med.expiryDate));
   const [ocr, setOcr] = useState({ state: 'idle' });
+  const [scanImage, setScanImage] = useState(null);
+  const [lastImage, setLastImage] = useState(null);
   const years = useMemo(() => {
     const y = new Date().getFullYear();
     return Array.from({ length: 16 }, (_, i) => y - 5 + i);
   }, []);
   const daysInMonth = parts.y && parts.m ? new Date(Number(parts.y), Number(parts.m), 0).getDate() : 31;
+  const packagePhoto = med._userPhoto || (med._officialPhoto ? null : med.photo);
 
   const update = (patch) => {
     const p = { ...parts, ...patch };
@@ -232,46 +483,42 @@ function StepExpiry({ med, set }) {
     set('expiryDate', iso);
   };
 
-  const scan = async (image) => {
-    setOcr({ state: 'loading', progress: 0 });
-    try {
-      const src = image instanceof Blob ? await compressImage(image, 2000, 0.92) : image;
-      const { dates } = await readExpiryFromImage(src, (p) => setOcr({ state: 'loading', progress: p }));
-      if (dates.length) {
-        applyIso(dates[0]);
-        setOcr({ state: 'found', dates });
-      } else setOcr({ state: 'notfound' });
-    } catch (e) {
-      console.error(e);
-      setOcr({ state: 'error' });
-    }
+  const openScanner = async (img, compress = true) => {
+    // Para la fecha conservamos más resolución que para la foto del medicamento.
+    const prepared = compress ? await compressImage(img, 2400, 0.92) : img;
+    setLastImage(prepared);
+    setScanImage(prepared);
+  };
+
+  const onResult = ({ dates, error }) => {
+    setScanImage(null);
+    if (error) setOcr({ state: 'error' });
+    else if (dates.length) {
+      applyIso(dates[0]);
+      setOcr({ state: 'found', dates });
+    } else setOcr({ state: 'notfound' });
   };
 
   return (
     <>
       <section className="field-group">
         <h2 className="section-title">Leer la fecha con la cámara</h2>
-        <p className="help">
-          Enfoca de cerca la zona donde dice <strong>VENC.</strong>, <strong>VTO.</strong>, <strong>EXP.</strong> o <strong>CAD.</strong>, con buena luz.
-        </p>
+        <ol className="tips">
+          <li>Busca en la caja o el blíster donde dice <strong>VENC.</strong>, <strong>VTO.</strong>, <strong>EXP.</strong> o <strong>CAD.</strong></li>
+          <li>Acércate hasta que la fecha se vea grande y nítida, con buena luz y sin reflejos.</li>
+          <li>Luego ajusta el recuadro solo sobre la fecha.</li>
+        </ol>
         <div className="row">
-          <PhotoPicker onPick={scan} className="btn btn-primary grow">
+          <PhotoPicker onPick={(f) => openScanner(f)} className="btn btn-primary grow">
             <ScanText size={20} aria-hidden="true" /> Escanear fecha
           </PhotoPicker>
-          {med.photo && (
-            <button className="btn btn-tonal grow" onClick={() => scan(med.photo)} disabled={ocr.state === 'loading'}>
+          {packagePhoto && (
+            <button className="btn btn-tonal grow" onClick={() => openScanner(packagePhoto, false)}>
               <Sparkles size={20} aria-hidden="true" /> Usar foto del envase
             </button>
           )}
         </div>
 
-        {ocr.state === 'loading' && (
-          <div className="ocr-status" role="status">
-            <Loader2 className="spin" size={20} aria-hidden="true" />
-            <span>Leyendo la fecha… {Math.round((ocr.progress || 0) * 100)}%</span>
-            <div className="progress"><div style={{ width: `${(ocr.progress || 0) * 100}%` }} /></div>
-          </div>
-        )}
         {ocr.state === 'found' && (
           <div className="ocr-status success" role="status">
             <CalendarCheck size={20} aria-hidden="true" />
@@ -287,11 +534,23 @@ function StepExpiry({ med, set }) {
             </div>
           </div>
         )}
-        {ocr.state === 'notfound' && (
-          <p className="ocr-status warn" role="status">No pudimos leer una fecha. Intenta con una foto más cercana o ingrésala manualmente.</p>
-        )}
-        {ocr.state === 'error' && (
-          <p className="ocr-status warn" role="status">No se pudo procesar la imagen . Ingresa la fecha manualmente.</p>
+        {(ocr.state === 'notfound' || ocr.state === 'error') && (
+          <div className="ocr-status warn" role="status">
+            <CircleAlert size={20} aria-hidden="true" />
+            <div>
+              {ocr.state === 'notfound'
+                ? 'No pudimos leer una fecha. Prueba ajustando el recuadro solo sobre la fecha, girando la imagen o con una foto más cercana.'
+                : 'No se pudo procesar la imagen.'}{' '}
+              También puedes ingresarla manualmente abajo.
+              {lastImage && (
+                <div className="row" style={{ marginTop: 8 }}>
+                  <button className="btn btn-tonal sm" onClick={() => setScanImage(lastImage)}>
+                    <RefreshCw size={16} aria-hidden="true" /> Ajustar y reintentar
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </section>
 
@@ -302,7 +561,7 @@ function StepExpiry({ med, set }) {
             <select id="f-m" value={parts.m} onChange={(e) => update({ m: e.target.value })}>
               <option value="">Mes</option>
               {MONTHS.map((n, i) => (
-                <option key={n} value={i + 1}>{n}</option>
+                <option key={n} value={i + 1}>{`${String(i + 1).padStart(2, '0')} · ${n.slice(0, 3)}`}</option>
               ))}
             </select>
           </Field>
@@ -344,6 +603,8 @@ function StepExpiry({ med, set }) {
           </div>
         )}
       </section>
+
+      {scanImage && <DateScanner image={scanImage} onResult={onResult} onClose={() => setScanImage(null)} />}
     </>
   );
 }
@@ -353,6 +614,19 @@ function StepExpiry({ med, set }) {
 function StepInfo({ med, set }) {
   return (
     <section className="field-group">
+      {med.source && (
+        <div className="source-note">
+          <BadgeCheck size={18} aria-hidden="true" />
+          <span>
+            Información obtenida del prospecto oficial ({med.source.name}). Es un resumen: revisa y edita lo que necesites.
+          </span>
+          {med.prospectoUrl && (
+            <a href={med.prospectoUrl} target="_blank" rel="noreferrer" className="text-btn">
+              Ver completo <ExternalLink size={14} aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      )}
       <Field label="Descripción breve" id="f-desc">
         <textarea id="f-desc" rows={2} value={med.description} onChange={(e) => set('description', e.target.value)} placeholder="Ej: Analgésico y antipirético de uso común" />
       </Field>
@@ -371,10 +645,10 @@ function StepInfo({ med, set }) {
       </div>
       {INFO_FIELDS.map((f) => (
         <Field key={f.key} label={f.label} id={`f-${f.key}`} tone={f.tone}>
-          <textarea id={`f-${f.key}`} rows={3} value={med[f.key]} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder} />
+          <textarea id={`f-${f.key}`} rows={f.key === 'notes' ? 3 : 5} value={med[f.key]} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder} />
         </Field>
       ))}
-      <p className="help">Puedes copiar esta información del prospecto (el papel que viene en la caja). Todos los campos son opcionales.</p>
+      <p className="help">Todos los campos son opcionales.</p>
     </section>
   );
 }

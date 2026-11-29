@@ -80,43 +80,66 @@ function valid(y, m, d) {
   return y >= 2000 && y <= 2099 && m >= 1 && m <= 12 && d >= 1 && d <= lastDayOfMonth(y, m);
 }
 
+const CONFUSABLE = { o: '0', d: '0', q: '0', i: '1', l: '1', '|': '1', '!': '1', s: '5', b: '8', z: '2', g: '6', t: '7' };
+
+/** Corrige confusiones típicas del OCR en "palabras" que son mayormente números (ej: "O8/2O27" → "08/2027"). */
+function fixDigits(text) {
+  return text.replace(/[0-9a-z|!]+/g, (tok) => {
+    const digits = (tok.match(/\d/g) || []).length;
+    if (!digits || digits < tok.length / 2) return tok;
+    return tok.replace(/[odqil|!sbzgt]/g, (c) => CONFUSABLE[c]);
+  });
+}
+
 /**
  * Busca fechas de vencimiento en texto leído por OCR de un envase.
- * Admite formatos comunes: 31/12/2026, 12/2026, 12-26, 2026-12, DIC 2026, EXP 12 2026, etc.
+ * Admite formatos comunes: 31/12/2026, 12/2026, 12-26, 2026-12, DIC 2026, EXP 12 2026, EXP 122026, etc.
  * Si solo hay mes y año, se usa el último día del mes (así se interpreta en farmacia).
  * Devuelve candidatos ordenados por probabilidad (fechas junto a "VENC/EXP/CAD" primero).
  */
-export function findExpiryDates(rawText) {
+export function findExpiryDates(rawText, { scored = false } = {}) {
   if (!rawText) return [];
-  const text = rawText
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[|\\]/g, '/')
-    .replace(/(\d)[oO](\d)/g, '$10$2');
+  const text = fixDigits(
+    rawText
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[\\]/g, '/')
+  )
+    .replace(/(\d)\s*[,:]\s*(?=\d)/g, '$1/')
+    // Los años son 20xx: "2827" o "2627" (0 leído como 8/6) → "2027".
+    .replace(/(^|[\/.\-\s])2[5689](\d{2})(?!\d)/g, '$120$2');
 
   const found = new Map();
-  const add = (y, m, d, index, monthOnly) => {
+  const add = (y, m, d, index, monthOnly, bonus = 0) => {
     y = normYear(y);
+    // En impresión de puntos el 0 inicial suele leerse como 6, 8 o 9 ("68/2027" → "08/2027").
+    if (String(m).length === 2 && Number(m) > 12 && /^[689]/.test(String(m))) {
+      m = Number(String(m)[1]);
+      bonus -= 2;
+      if (!m) return;
+    }
     m = Number(m);
     d = monthOnly ? lastDayOfMonth(y, m) : Number(d);
     if (!valid(y, m, d)) return;
     const iso = `${y}-${pad(m)}-${pad(d)}`;
     const before = text.slice(Math.max(0, index - 25), index);
-    const keyword = /(venc|vto|v\.|exp|cad|caduc|use before|valid|best before)/.test(before);
-    const lot = /(fab|elab|mfg|manuf|lote|lot)\W*$/.test(before);
-    let score = (keyword ? 10 : 0) - (lot ? 8 : 0) + (monthOnly ? 1 : 0);
-    if (daysUntil(iso) < -365 * 3) score -= 5;
+    const keyword = /(venc|ven\b|vto|vence|v\.|exp|cad|caduc|use before|valid|best before|bb)/.test(before);
+    const lot = /(fab|elab|mfg|manuf|mfd|lote|lot|f\.)\W*$/.test(before);
+    const days = daysUntil(iso);
+    let score = (keyword ? 10 : 0) - (lot ? 8 : 0) + (monthOnly ? 1 : 0) + bonus;
+    if (days < -365 * 3) score -= 5;
+    if (days > 365 * 8) score -= 4;
     const prev = found.get(iso);
     if (!prev || prev.score < score) found.set(iso, { iso, score });
   };
 
   let m;
   // dd/mm/yyyy o dd-mm-yy
-  const reDMY = /\b(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{4}|\d{2})\b/g;
+  const reDMY = /(?<!\d)(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{4}|\d{2})(?!\d)/g;
   while ((m = reDMY.exec(text))) add(m[3], m[2], m[1], m.index, false);
   // yyyy-mm-dd
-  const reYMD = /\b(20\d{2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\b/g;
+  const reYMD = /(?<!\d)(20\d{2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{1,2})(?!\d)/g;
   while ((m = reYMD.exec(text))) add(m[1], m[2], m[3], m.index, false);
   // mm/yyyy o mm/yy (sin día)
   const reMY = /(?<![\d\/.\-])(\d{1,2})\s*[\/.\-]\s*(20\d{2}|\d{2})(?![\d\/.\-])/g;
@@ -124,15 +147,27 @@ export function findExpiryDates(rawText) {
   // yyyy/mm
   const reYM = /(?<![\d\/.\-])(20\d{2})\s*[\/.\-]\s*(\d{1,2})(?![\d\/.\-])/g;
   while ((m = reYM.exec(text))) add(m[1], m[2], 1, m.index, true);
-  // "dic 2026", "diciembre/26", "15 dic 2026"
-  const reWord = /\b(?:(\d{1,2})\s*[\/.\-\s]\s*)?([a-z]{3,10})\.?\s*[\/.\-\s]\s*(20\d{2}|\d{2})\b/g;
+  // "dic 2026", "diciembre/26", "15 dic 2026", "dic.26"
+  const reWord = /(?:(\d{1,2})\s*[\/.\-\s]\s*)?\b([a-z]{3,10})\.?\s*[\/.\-\s]?\s*(20\d{2}|\d{2})(?!\d)/g;
   while ((m = reWord.exec(text))) {
     const month = MONTH_WORDS[m[2]];
     if (month) add(m[3], month, m[1] || 1, m.index, !m[1]);
   }
-  // "exp 12 2026"
-  const reSpace = /(?:venc\w*|vto|exp\w*|cad\w*)\W{0,3}(\d{1,2})\s+(20\d{2})\b/g;
-  while ((m = reSpace.exec(text))) add(m[2], m[1], 1, m.index + m[0].length - m[1].length - m[2].length, true);
+  // "08 2027" (mes y año separados por espacio)
+  const reSpace = /(?<![\d\/.\-])(0?[1-9]|1[0-2])\s+(20\d{2})(?!\d)/g;
+  while ((m = reSpace.exec(text))) add(m[2], m[1], 1, m.index, true, -1);
+  // "exp 082027", "vto 0827", "exp 20270831" (sin separadores, solo junto a la palabra clave)
+  const reCompact = /(?:venc\w*|ven|vto|vence|exp\w*|cad\w*)\W{0,3}(\d{4,8})(?!\d)/g;
+  while ((m = reCompact.exec(text))) {
+    const n = m[1];
+    const at = m.index + m[0].length - n.length;
+    if (n.length === 8 && n.startsWith('20')) add(n.slice(0, 4), n.slice(4, 6), n.slice(6), at, false);
+    else if (n.length === 8) add(n.slice(4), n.slice(2, 4), n.slice(0, 2), at, false);
+    else if (n.length === 6 && n.startsWith('20')) add(n.slice(0, 4), n.slice(4), 1, at, true);
+    else if (n.length === 6) add(n.slice(2), n.slice(0, 2), 1, at, true);
+    else if (n.length === 4) add(n.slice(2), n.slice(0, 2), 1, at, true);
+  }
 
-  return [...found.values()].sort((a, b) => b.score - a.score || (a.iso < b.iso ? 1 : -1)).map((x) => x.iso);
+  const list = [...found.values()].sort((a, b) => b.score - a.score || (a.iso < b.iso ? 1 : -1));
+  return scored ? list : list.map((x) => x.iso);
 }

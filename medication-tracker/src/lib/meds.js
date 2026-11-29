@@ -36,6 +36,9 @@ export function emptyMed() {
     sideEffects: '',
     notes: '',
     location: '',
+    officialName: '',
+    prospectoUrl: '',
+    source: null,
   };
 }
 
@@ -50,7 +53,7 @@ export function normalize(s) {
 export function matchesQuery(med, q) {
   if (!q) return true;
   const hay = normalize(
-    [med.name, med.activeIngredient, med.category, med.uses, med.description, med.location, med.dosage].join(' ')
+    [med.name, med.officialName, med.activeIngredient, med.category, med.uses, med.description, med.location, med.dosage].join(' ')
   );
   return normalize(q)
     .split(/\s+/)

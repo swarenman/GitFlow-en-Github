@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  ArrowLeft, Pencil, Trash2, Share2, Info, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical,
+  ArrowLeft, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical,
 } from 'lucide-react';
 import { Accordion, ExpiryBadge, FormIcon, Sheet, usePhotoURL } from '../components/ui.jsx';
 import { formatDate } from '../lib/dates.js';
@@ -119,6 +119,21 @@ export default function DetailScreen({ med, onDelete }) {
           })
         )}
       </div>
+
+      {(med.prospectoUrl || med.source) && (
+        <div className="card source-card">
+          <BadgeCheck size={20} aria-hidden="true" />
+          <div>
+            <strong>Fuente: {med.source?.name || 'prospecto oficial'}</strong>
+            {med.officialName && <small>{med.officialName}{med.source?.lab ? ` · ${med.source.lab}` : ''}</small>}
+          </div>
+          {med.prospectoUrl && (
+            <a className="btn btn-tonal sm" href={med.prospectoUrl} target="_blank" rel="noreferrer">
+              Prospecto <ExternalLink size={14} aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      )}
 
       <p className="disclaimer">
         <Info size={16} aria-hidden="true" />

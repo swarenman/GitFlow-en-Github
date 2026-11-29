@@ -10,9 +10,17 @@ foto del envase, fecha de vencimiento (manual o leída con la cámara) e informa
   (Vigente / Por vencer ≤ 90 días / Vencido), siempre con icono + texto (no solo color).
 - **Buscador**: busca al escribir, sin importar tildes, por nombre, principio activo, categoría, uso o ubicación.
 - **Filtros rápidos** con contadores (Todos, Por vencer, Vencidos, Vigentes) y orden (vencen antes, A–Z, recientes).
+- **Reconocimiento automático desde la foto**: al fotografiar el frente de la caja, el teléfono lee
+  el texto (OCR), busca el medicamento en **CIMA** (base oficial de la AEMPS, gratuita y en español)
+  y muestra las coincidencias con su foto. Al elegir una, se completan nombre, principio activo,
+  concentración, presentación, categoría, descripción, para qué sirve, cómo tomarlo,
+  contraindicaciones y efectos secundarios (resumen del prospecto oficial), y se ofrece la
+  **imagen oficial del envase** en alta calidad. También se puede buscar escribiendo el nombre o principio activo.
 - **Agregar en 3 pasos** con barra de progreso:
   1. Foto (cámara o galería) + nombre, principio activo, concentración y presentación.
-  2. Vencimiento: **escanear la fecha con la cámara (OCR)** o elegir mes / año / día.
+  2. Vencimiento: **escáner de fecha** con recuadro ajustable y botón para girar, o elegir mes / año / día.
+     La imagen se procesa en varias versiones (contraste, umbral adaptativo, unión de puntos para
+     impresión de matriz de puntos, corrección de iluminación) y se vota entre lecturas.
      Si el envase solo dice `12/2026`, se toma el último día del mes.
   3. Información: descripción, categoría, dónde lo guardas, para qué sirve, dosis,
      contraindicaciones, efectos secundarios y notas.
@@ -20,8 +28,12 @@ foto del envase, fecha de vencimiento (manual o leída con la cámara) e informa
   desplegables (contraindicaciones resaltadas), compartir, editar y eliminar con **Deshacer**.
 - **Vencimientos**: agrupados en Vencidos / Este mes / Próximos 3 meses / Más adelante / Sin fecha.
 - **Ajustes**: tema claro / oscuro / sistema, exportar e importar respaldo (incluye fotos).
-- **Privado y sin conexión**: los datos y fotos se guardan solo en el teléfono (IndexedDB).
-  El OCR (Tesseract, español + inglés) corre dentro del teléfono; ninguna foto se envía a servidores.
+- **Privado**: los datos y fotos se guardan solo en el teléfono (IndexedDB). El OCR (Tesseract,
+  español + inglés) corre dentro del teléfono y funciona sin conexión; ninguna foto se envía a
+  servidores. Solo la búsqueda de información (el nombre leído) se consulta en CIMA y requiere internet.
+
+> CIMA es el registro de España: si tu marca comercial no aparece (p. ej. en Latinoamérica),
+> busca por el principio activo ("paracetamol", "loratadina"…).
 
 ## Diseño (UX/UI)
 
@@ -69,7 +81,11 @@ src/
   components/ui.jsx     tarjetas, badges, acordeón, bottom sheet, snackbar
   lib/db.js             almacenamiento local (IndexedDB) + respaldo
   lib/dates.js          estados de vencimiento y detección de fechas en texto OCR
-  lib/ocr.js            lectura de la fecha desde una foto (Tesseract.js)
+  lib/ocr.js            OCR (Tesseract.js): texto del envase y lectura de la fecha
+  lib/preprocess.js     procesamiento de imagen para el OCR (recorte, giro, umbrales)
+  lib/identify.js       detecta nombre probable, concentración y fechas en el texto leído
+  lib/cima.js           búsqueda en CIMA (AEMPS) y resumen del prospecto
+  components/DateScanner.jsx  escáner de fecha con recuadro ajustable
   lib/image.js          compresión de fotos
 public/                 manifest, íconos y service worker (offline)
 scripts/copy-ocr.mjs    copia el motor OCR e idiomas a public/ocr al compilar
