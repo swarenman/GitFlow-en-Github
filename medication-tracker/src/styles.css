@@ -1500,3 +1500,21 @@ button.list-row:hover {
   background: #4db6ac;
   color: #00201c;
 }
+
+.photo-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.875rem;
+  color: var(--text-2);
+}
+.photo-status svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.photo-status.ok svg {
+  color: var(--ok);
+}
+.photo-status.warn svg {
+  color: var(--soon);
+}

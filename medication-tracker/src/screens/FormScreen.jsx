@@ -1,14 +1,14 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Camera, Check, ImagePlus, Loader2, ScanText, Trash2, CalendarCheck, Sparkles, Search,
-  BadgeCheck, CircleAlert, RefreshCw, ExternalLink,
+  BadgeCheck, CircleAlert, RefreshCw, ExternalLink, Globe,
 } from 'lucide-react';
 import { FormIcon, usePhotoURL } from '../components/ui.jsx';
 import DateScanner from '../components/DateScanner.jsx';
 import { compressImage } from '../lib/image.js';
 import { readPackageText } from '../lib/ocr.js';
 import { analyzePackageText } from '../lib/identify.js';
-import { downloadPhoto, getMedicationInfo, searchMedications } from '../lib/cima.js';
+import { downloadPhoto, findOfficialPhoto, getMedicationInfo, searchMedications } from '../lib/cima.js';
 import { formatDate, relativeExpiry } from '../lib/dates.js';
 import { emptyMed, FORMS, INFO_FIELDS } from '../lib/meds.js';
 import { goBack } from '../lib/router.js';
@@ -39,8 +39,29 @@ export default function FormScreen({ initial, onSave }) {
   const [saving, setSaving] = useState(false);
   // Estado de la identificación automática (se conserva al cambiar de paso).
   const [ident, setIdent] = useState({ state: 'idle' });
+  // Búsqueda de la imagen oficial del envase (con respaldo: la foto de la cámara).
+  const [photoSearch, setPhotoSearch] = useState({ state: 'idle' });
   const set = (k, v) => setMed((p) => ({ ...p, [k]: v }));
   const patch = (obj) => setMed((p) => ({ ...p, ...obj }));
+
+  const fetchOfficialPhoto = async (m, { silent = false } = {}) => {
+    if (!m.name || m.name.trim().length < 3) return null;
+    setPhotoSearch({ state: 'loading', silent });
+    try {
+      const found = await findOfficialPhoto({ id: m.source?.id, officialName: m.officialName, name: m.name, dosage: m.dosage });
+      if (!found) {
+        setPhotoSearch({ state: 'none', silent });
+        return null;
+      }
+      const blob = await compressImage(await downloadPhoto(found.url));
+      setMed((p) => ({ ...p, _userPhoto: p._userPhoto || (p._officialPhoto ? null : p.photo), _officialPhoto: blob, photo: blob }));
+      setPhotoSearch({ state: 'found', exact: found.exact, match: found.match, label: found.label, silent });
+      return found;
+    } catch (e) {
+      setPhotoSearch({ state: 'error', error: e.message, silent });
+      return null;
+    }
+  };
 
   const nameError = touched && !med.name.trim() ? 'Escribe el nombre del medicamento' : '';
 
@@ -49,6 +70,10 @@ export default function FormScreen({ initial, onSave }) {
       setTouched(true);
       document.getElementById('f-name')?.focus();
       return;
+    }
+    // Si aún no tenemos imagen oficial, la buscamos en segundo plano (sin hacer esperar).
+    if (step === 0 && !med._officialPhoto && photoSearch.state === 'idle' && navigator.onLine) {
+      fetchOfficialPhoto(med, { silent: true });
     }
     setStep((s) => s + 1);
     window.scrollTo(0, 0);
@@ -99,7 +124,7 @@ export default function FormScreen({ initial, onSave }) {
 
       <div className="form-body">
         {step === 0 && (
-          <StepPhoto med={med} set={set} patch={patch} setMed={setMed} nameError={nameError} ident={ident} setIdent={setIdent} editing={editing} />
+          <StepPhoto med={med} set={set} patch={patch} nameError={nameError} ident={ident} setIdent={setIdent} editing={editing} photoSearch={photoSearch} setPhotoSearch={setPhotoSearch} fetchOfficialPhoto={fetchOfficialPhoto} />
         )}
         {step === 1 && <StepExpiry med={med} set={set} />}
         {step === 2 && <StepInfo med={med} set={set} />}
@@ -148,7 +173,7 @@ function PhotoPicker({ onPick, children, camera = true, className = 'btn btn-ton
   );
 }
 
-function StepPhoto({ med, set, patch, setMed, nameError, ident, setIdent, editing }) {
+function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photoSearch, setPhotoSearch, fetchOfficialPhoto }) {
   const url = usePhotoURL(med.photo);
   const [query, setQuery] = useState('');
 
@@ -202,6 +227,7 @@ function StepPhoto({ med, set, patch, setMed, nameError, ident, setIdent, editin
   const pick = async (file) => {
     const photo = await compressImage(file);
     patch({ photo, _userPhoto: photo, _officialPhoto: null });
+    setPhotoSearch({ state: 'idle' });
     if (!editing || !med.name) identify(photo);
   };
 
@@ -214,20 +240,8 @@ function StepPhoto({ med, set, patch, setMed, nameError, ident, setIdent, editin
       for (const k of AUTO_FIELDS) if (fields[k]) update[k] = fields[k];
       if (!update.dosage && ident.hints?.dosage) update.dosage = ident.hints.dosage;
       patch(update);
-      let official = null;
-      if (officialPhotoUrl) {
-        try {
-          official = await compressImage(await downloadPhoto(officialPhotoUrl));
-        } catch {
-          /* sin foto oficial */
-        }
-      }
-      setMed((p) => ({
-        ...p,
-        _officialPhoto: official,
-        _userPhoto: p._userPhoto || p.photo,
-        photo: official || p.photo,
-      }));
+      setIdent((s) => ({ ...s, state: 'photo' }));
+      await fetchOfficialPhoto({ ...med, ...update });
       setIdent((s) => ({ ...s, state: 'filled', requiresPrescription }));
     } catch (e) {
       setIdent((s) => ({ ...s, state: 'error', error: e.message }));
@@ -266,6 +280,12 @@ function StepPhoto({ med, set, patch, setMed, nameError, ident, setIdent, editin
           )}
         </div>
         {med._officialPhoto && med._userPhoto && <PhotoChooser med={med} set={set} />}
+        <OfficialPhotoStatus
+          med={med}
+          photoSearch={photoSearch}
+          busy={['reading', 'searching', 'loading', 'photo'].includes(ident.state)}
+          onSearch={() => fetchOfficialPhoto(med)}
+        />
       </section>
 
       <IdentifyPanel
@@ -330,6 +350,50 @@ function StepPhoto({ med, set, patch, setMed, nameError, ident, setIdent, editin
   );
 }
 
+function OfficialPhotoStatus({ med, photoSearch, busy, onSearch }) {
+  const { state } = photoSearch;
+  if (state === 'loading') {
+    return (
+      <p className="photo-status" role="status">
+        <Loader2 className="spin" size={16} aria-hidden="true" /> Buscando la imagen oficial en internet…
+      </p>
+    );
+  }
+  if (state === 'found') {
+    return (
+      <p className="photo-status ok" role="status">
+        <BadgeCheck size={16} aria-hidden="true" />
+        {photoSearch.exact
+          ? 'Usamos la imagen oficial del envase.'
+          : photoSearch.match === 'marca'
+            ? 'Usamos una imagen oficial de esta marca; revisa que corresponda a tu presentación.'
+            : 'Este producto no tiene foto oficial; usamos la de otra presentación de la misma marca.'}
+        {med._userPhoto ? ' Puedes elegir tu foto si prefieres.' : ''}
+      </p>
+    );
+  }
+  if ((state === 'none' || state === 'error') && !photoSearch.silent) {
+    return (
+      <p className="photo-status warn" role="status">
+        <CircleAlert size={16} aria-hidden="true" />
+        {state === 'error'
+          ? photoSearch.error
+          : med.photo
+            ? 'No encontramos una imagen oficial en internet: se guardará la foto que tomaste.'
+            : 'No encontramos una imagen oficial en internet. Toma una foto del envase.'}
+      </p>
+    );
+  }
+  if (!med._officialPhoto && med.name.trim().length >= 3 && !busy && state !== 'none') {
+    return (
+      <button type="button" className="btn btn-outline" onClick={onSearch}>
+        <Globe size={18} aria-hidden="true" /> Buscar imagen oficial
+      </button>
+    );
+  }
+  return null;
+}
+
 function PhotoChooser({ med, set }) {
   const official = usePhotoURL(med._officialPhoto);
   const mine = usePhotoURL(med._userPhoto);
@@ -355,13 +419,15 @@ function PhotoChooser({ med, set }) {
 function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, onDismiss, hasPhoto }) {
   if (ident.state === 'idle') return null;
 
-  if (ident.state === 'reading' || ident.state === 'searching' || ident.state === 'loading') {
+  if (ident.state === 'reading' || ident.state === 'searching' || ident.state === 'loading' || ident.state === 'photo') {
     const label =
       ident.state === 'reading'
         ? `Leyendo el envase… ${Math.round((ident.progress || 0) * 100)}%`
         : ident.state === 'searching'
           ? `Buscando "${query}" en la base oficial…`
-          : `Descargando la información de ${ident.chosen?.name || 'tu medicamento'}…`;
+          : ident.state === 'photo'
+            ? 'Buscando la imagen oficial del envase…'
+            : `Descargando la información de ${ident.chosen?.name || 'tu medicamento'}…`;
     return (
       <section className="field-group identify" role="status">
         <div className="identify-head">

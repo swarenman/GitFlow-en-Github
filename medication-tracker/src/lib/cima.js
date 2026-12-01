@@ -269,6 +269,46 @@ export async function getMedicationInfo(nregistro) {
   };
 }
 
+const norm = (t) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const fullSize = (u) => u.replace('/thumbnails/', '/full/');
+
+/**
+ * Busca la imagen oficial del envase en CIMA:
+ *  1) la del producto exacto (si sabemos su número de registro);
+ *  2) si no tiene foto, la de otra presentación de la MISMA marca
+ *     (todas las palabras del nombre deben coincidir, para no mostrar la caja de otro laboratorio).
+ * Devuelve { url, label, exact } o null si no hay ninguna.
+ */
+export async function findOfficialPhoto({ id, officialName, name, dosage } = {}) {
+  if (id) {
+    const med = await getJSON(`${API}/medicamento?nregistro=${id}`);
+    const u = photoOf(med) || photoOf(med, 'formafarmac');
+    if (u) return { url: fullSize(u), label: med.nombre, exact: true };
+    officialName = officialName || med.nombre;
+  }
+  const brand = friendlyName(officialName || name || '');
+  const tokens = (t) => norm(t).split(/[^a-z0-9ñ]+/).filter(Boolean);
+  const words = tokens(brand);
+  if (!words.length || words[0].length < 3) return null;
+  const results = await searchBy('nombre', words[0]);
+  const dose = norm(dosage).replace(/\s/g, '');
+  const candidates = results
+    .filter((r) => r.thumb && r.id !== id)
+    .filter((r) => {
+      const t = new Set(tokens(r.officialName));
+      return words.every((w) => t.has(w));
+    })
+    .map((r) => {
+      const n = norm(r.officialName).replace(/\s/g, '');
+      return { r, score: (dose && n.includes(dose) ? 3 : 0) + (r.thumb.includes('materialas') ? 1 : 0) };
+    })
+    .sort((a, b) => b.score - a.score);
+  if (!candidates.length) return null;
+  const best = candidates[0].r;
+  // match: 'otra' = el producto exacto no tenía foto; 'marca' = no sabíamos el producto exacto.
+  return { url: fullSize(best.thumb), label: best.officialName, exact: false, match: id ? 'otra' : 'marca' };
+}
+
 /** Descarga la foto oficial del envase como Blob (para guardarla en el teléfono). */
 export async function downloadPhoto(url) {
   const res = await fetch(url);
