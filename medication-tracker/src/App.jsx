@@ -33,6 +33,13 @@ export default function App() {
     navigate(`med/${saved.id}`, true);
   };
 
+  // Cambios rápidos desde la ficha (ej: descontar una toma) sin salir de la pantalla.
+  const handleQuickUpdate = async (med) => {
+    setMeds((list) => list.map((m) => (m.id === med.id ? { ...med } : m)));
+    await saveMed(med);
+    await reload();
+  };
+
   const handleDelete = async (med) => {
     await deleteMed(med.id);
     await reload();
@@ -59,7 +66,7 @@ export default function App() {
   switch (route.name) {
     case 'med':
       screen = current ? (
-        <DetailScreen med={current} onDelete={handleDelete} />
+        <DetailScreen med={current} onDelete={handleDelete} onUpdate={handleQuickUpdate} />
       ) : (
         <NotFound />
       );

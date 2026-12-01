@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Pill, Tablets, Droplet, Droplets, Syringe, Wind, Package, FlaskConical,
-  CircleCheck, Clock, OctagonAlert, CalendarX, ChevronDown, X,
+  CircleCheck, Clock, OctagonAlert, CalendarX, ChevronDown, X, Minus, Plus,
 } from 'lucide-react';
 import { expiryStatus, formatDate, relativeExpiry } from '../lib/dates.js';
 
@@ -30,7 +30,7 @@ export function usePhotoURL(blob) {
 export function MedThumb({ med, size = 56 }) {
   const url = usePhotoURL(med.photo);
   return (
-    <div className="thumb" style={{ width: size, height: size }}>
+    <div className={`thumb ${url ? 'has-img' : ''}`} style={{ width: size, height: size }}>
       {url ? <img src={url} alt="" /> : <FormIcon form={med.form} size={size * 0.45} />}
     </div>
   );
@@ -105,6 +105,35 @@ export function Snackbar({ message, actionLabel, onAction, onDone }) {
       {actionLabel && (
         <button onClick={() => { onAction(); onDone(); }}>{actionLabel}</button>
       )}
+    </div>
+  );
+}
+
+/** Campo numérico con botones − / + grandes (fácil de usar con el dedo). */
+export function NumberStepper({ id, value, onChange, label, min = 0, max = 9999 }) {
+  const has = value !== null && value !== undefined && value !== '';
+  const n = has ? Number(value) : 0;
+  return (
+    <div className="num-stepper" role="group" aria-label={label}>
+      <button type="button" aria-label={`Restar uno: ${label}`} onClick={() => onChange(Math.max(min, n - 1))} disabled={!has || n <= min}>
+        <Minus size={20} />
+      </button>
+      <input
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        value={has ? n : ''}
+        placeholder="—"
+        onChange={(e) => {
+          const t = e.target.value;
+          onChange(t === '' ? null : Math.max(min, Math.min(max, parseInt(t, 10) || 0)));
+        }}
+      />
+      <button type="button" aria-label={`Sumar uno: ${label}`} onClick={() => onChange(Math.min(max, n + 1))}>
+        <Plus size={20} />
+      </button>
     </div>
   );
 }

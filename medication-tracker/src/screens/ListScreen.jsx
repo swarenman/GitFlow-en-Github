@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, BriefcaseMedical, Camera, Check, Plus, Search, X } from 'lucide-react';
 import { ExpiryBadge, MedThumb, Sheet } from '../components/ui.jsx';
 import { expiryStatus, formatDate } from '../lib/dates.js';
-import { countByStatus, formLabel, matchesQuery, sortMeds } from '../lib/meds.js';
+import { countByStatus, formLabel, matchesQuery, sortMeds, stockStatus, stockText } from '../lib/meds.js';
 import { navigate } from '../lib/router.js';
 
 const FILTERS = [
@@ -10,6 +10,7 @@ const FILTERS = [
   { id: 'soon', label: 'Por vencer' },
   { id: 'expired', label: 'Vencidos' },
   { id: 'ok', label: 'Vigentes' },
+  { id: 'low', label: 'Quedan pocas' },
 ];
 
 const SORTS = [
@@ -49,11 +50,16 @@ export default function ListScreen({ meds }) {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const counts = useMemo(() => countByStatus(meds), [meds]);
+  const counts = useMemo(
+    () => ({ ...countByStatus(meds), low: meds.filter((m) => ['low', 'empty'].includes(stockStatus(m))).length }),
+    [meds]
+  );
   const visible = useMemo(
     () =>
       sortMeds(
-        meds.filter((m) => matchesQuery(m, query) && (filter === 'all' || expiryStatus(m.expiryDate) === filter)),
+        meds.filter((m) => matchesQuery(m, query) &&
+            (filter === 'all' ||
+              (filter === 'low' ? ['low', 'empty'].includes(stockStatus(m)) : expiryStatus(m.expiryDate) === filter))),
         sort
       ),
     [meds, query, filter, sort]
@@ -156,6 +162,7 @@ export default function ListScreen({ meds }) {
                   <span className="med-meta">
                     {[m.dosage, formLabel(m.form)].filter(Boolean).join(' · ')}
                   </span>
+                  {stockText(m) && <span className={`med-stock stock-${stockStatus(m)}`}>{stockText(m, { short: true })}</span>}
                   <span className="med-date">{m.expiryDate ? `Vence: ${formatDate(m.expiryDate)}` : 'Sin fecha de vencimiento'}</span>
                 </span>
                 <ExpiryBadge date={m.expiryDate} />

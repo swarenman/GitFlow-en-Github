@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import {
-  ArrowLeft, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical,
+  ArrowLeft, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical, Minus, Plus, PackageOpen, Boxes,
 } from 'lucide-react';
 import { Accordion, ExpiryBadge, FormIcon, Sheet, usePhotoURL } from '../components/ui.jsx';
 import { formatDate } from '../lib/dates.js';
-import { formLabel } from '../lib/meds.js';
+import { formLabel, stockStatus, stockText, unitOf } from '../lib/meds.js';
 import { goBack, navigate } from '../lib/router.js';
 
 const ICONS = {
@@ -18,7 +18,7 @@ const SECTIONS = [
   { key: 'notes', title: 'Notas', tone: 'neutral' },
 ];
 
-export default function DetailScreen({ med, onDelete }) {
+export default function DetailScreen({ med, onDelete, onUpdate }) {
   const photo = usePhotoURL(med.photo);
   const [confirm, setConfirm] = useState(false);
   const [zoom, setZoom] = useState(false);
@@ -28,6 +28,7 @@ export default function DetailScreen({ med, onDelete }) {
     const text = [
       `💊 ${med.name}${med.dosage ? ` ${med.dosage}` : ''}`,
       med.expiryDate && `Vence: ${formatDate(med.expiryDate)}`,
+      stockText(med),
       ...filled.map((s) => `${s.title}: ${med[s.key]}`),
     ]
       .filter(Boolean)
@@ -78,6 +79,8 @@ export default function DetailScreen({ med, onDelete }) {
           <Trash2 size={18} aria-hidden="true" /> Eliminar
         </button>
       </div>
+
+      <StockCard med={med} onUpdate={onUpdate} />
 
       {(med.description || med.category || med.location) && (
         <div className="card info-card">
@@ -160,5 +163,60 @@ export default function DetailScreen({ med, onDelete }) {
         </div>
       )}
     </main>
+  );
+}
+
+function StockCard({ med, onUpdate }) {
+  const status = stockStatus(med);
+  const hasPack = med.packSize !== null && med.packSize !== undefined && med.packSize !== '';
+  if (status === 'none' && !hasPack) {
+    return (
+      <button className="card stock-card empty-stock" onClick={() => navigate(`edit/${med.id}`)}>
+        <Boxes size={22} aria-hidden="true" />
+        <span>
+          <strong>Agregar cantidad</strong>
+          <small>Lleva la cuenta de lo que te queda ({unitOf(med)})</small>
+        </span>
+        <Plus size={20} aria-hidden="true" />
+      </button>
+    );
+  }
+  const remaining = status === 'none' ? null : Number(med.remaining);
+  const pct = hasPack && remaining !== null ? Math.max(0, Math.min(100, (remaining / Number(med.packSize)) * 100)) : null;
+  const change = (n) => onUpdate({ ...med, remaining: Math.max(0, n) });
+  return (
+    <section className={`card stock-card stock-${status}`} aria-label="Cantidad">
+      <div className="stock-head">
+        <Boxes size={20} aria-hidden="true" />
+        <span className="stock-title">Cantidad</span>
+        {status === 'low' && <span className="badge badge-soon">Quedan pocas</span>}
+        {status === 'empty' && <span className="badge badge-expired">Se acabó</span>}
+      </div>
+      <p className="stock-count" aria-live="polite">
+        <strong>{remaining ?? '—'}</strong>
+        <span>
+          {hasPack ? ` de ${med.packSize} ` : ' '}
+          {unitOf(med)}
+        </span>
+      </p>
+      {pct !== null && (
+        <div className="stock-bar" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+          <div style={{ width: `${pct}%` }} />
+        </div>
+      )}
+      <div className="stock-actions">
+        <button className="btn btn-primary" onClick={() => change((remaining ?? 0) - 1)} disabled={!remaining}>
+          <Minus size={18} aria-hidden="true" /> Tomé 1
+        </button>
+        <button className="btn btn-tonal" onClick={() => change((remaining ?? 0) + 1)} aria-label="Sumar una unidad">
+          <Plus size={18} aria-hidden="true" /> 1
+        </button>
+        {hasPack && (
+          <button className="btn btn-outline" onClick={() => change(Number(med.packSize))} disabled={remaining === Number(med.packSize)}>
+            <PackageOpen size={18} aria-hidden="true" /> Envase nuevo
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

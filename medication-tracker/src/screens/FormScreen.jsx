@@ -3,14 +3,14 @@ import {
   ArrowLeft, Camera, Check, ImagePlus, Loader2, ScanText, Trash2, CalendarCheck, Sparkles, Search,
   BadgeCheck, CircleAlert, RefreshCw, ExternalLink, Globe,
 } from 'lucide-react';
-import { FormIcon, usePhotoURL } from '../components/ui.jsx';
+import { FormIcon, NumberStepper, usePhotoURL } from '../components/ui.jsx';
 import DateScanner from '../components/DateScanner.jsx';
 import { compressImage } from '../lib/image.js';
 import { readPackageText } from '../lib/ocr.js';
 import { analyzePackageText } from '../lib/identify.js';
 import { downloadPhoto, findOfficialPhoto, getMedicationInfo, searchMedications } from '../lib/cima.js';
 import { formatDate, relativeExpiry } from '../lib/dates.js';
-import { emptyMed, FORMS, INFO_FIELDS } from '../lib/meds.js';
+import { defaultUnit, emptyMed, FORMS, INFO_FIELDS, UNITS, unitOf } from '../lib/meds.js';
 import { goBack } from '../lib/router.js';
 
 const STEPS = ['Foto y nombre', 'Vencimiento', 'Información'];
@@ -86,7 +86,7 @@ export default function FormScreen({ initial, onSave }) {
       return;
     }
     setSaving(true);
-    const { _userPhoto, _officialPhoto, ...clean } = med;
+    const clean = Object.fromEntries(Object.entries(med).filter(([k]) => !k.startsWith('_')));
     await onSave({ ...clean, name: med.name.trim() });
   };
 
@@ -208,6 +208,9 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
         hints = analyzePackageText(read);
       }
       if (hints.dates[0] && !med.expiryDate) set('expiryDate', hints.dates[0]);
+      if (hints.packSize && !med.packSize) {
+        patch({ packSize: hints.packSize, ...(med.remaining == null ? { remaining: hints.packSize } : {}), ...(hints.packUnit ? { unit: hints.packUnit } : {}) });
+      }
       if (!hints.queries.length) {
         setIdent({ state: 'results', results: [], hints, noText: true });
         return;
@@ -239,6 +242,14 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
       const update = {};
       for (const k of AUTO_FIELDS) if (fields[k]) update[k] = fields[k];
       if (!update.dosage && ident.hints?.dosage) update.dosage = ident.hints.dosage;
+      const sizes = info.packSizes || [];
+      update._packSizes = sizes;
+      // Si solo existe un tamaño de envase y aún no hay cantidad, lo usamos.
+      if (sizes.length === 1 && !med.packSize) {
+        update.packSize = sizes[0].n;
+        if (med.remaining == null) update.remaining = sizes[0].n;
+        update.unit = sizes[0].unit;
+      } else if (sizes.length && !med.unit) update.unit = sizes[0].unit;
       patch(update);
       setIdent((s) => ({ ...s, state: 'photo' }));
       await fetchOfficialPhoto({ ...med, ...update });
@@ -346,7 +357,55 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
           </div>
         </fieldset>
       </section>
+
+      <QuantityFields med={med} patch={patch} />
     </>
+  );
+}
+
+function QuantityFields({ med, patch }) {
+  const unit = unitOf(med);
+  const setPack = (n) => {
+    // Si "me quedan" estaba vacío o igual al envase anterior, lo mantenemos igual al envase (envase nuevo).
+    const followPack = med.remaining == null || med.remaining === med.packSize;
+    patch({ packSize: n, ...(followPack ? { remaining: n } : {}) });
+  };
+  const sizes = (med._packSizes || []).filter((x) => x.n !== med.packSize);
+  return (
+    <section className="field-group">
+      <h2 className="section-title">Cantidad</h2>
+      <div className="row qty-row">
+        <div className="field">
+          <label htmlFor="f-pack">Trae el envase nuevo</label>
+          <NumberStepper id="f-pack" label="Cantidad que trae el envase nuevo" value={med.packSize} onChange={setPack} />
+        </div>
+        <div className="field">
+          <label htmlFor="f-left">Me quedan</label>
+          <NumberStepper id="f-left" label="Cantidad que me queda" value={med.remaining} onChange={(n) => patch({ remaining: n })} />
+        </div>
+      </div>
+      {sizes.length > 0 && (
+        <div className="pack-suggest">
+          <span className="help">Envases disponibles:</span>
+          <div className="chips wrap">
+            {sizes.slice(0, 6).map((x) => (
+              <button key={x.n} type="button" className="chip" onClick={() => { setPack(x.n); patch({ unit: x.unit }); }}>
+                {x.n} {x.unit}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="field unit-field">
+        <label htmlFor="f-unit">Unidad</label>
+        <select id="f-unit" value={unit} onChange={(e) => patch({ unit: e.target.value === defaultUnit(med.form) ? '' : e.target.value })}>
+          {[...new Set([unit, ...UNITS])].map((u) => (
+            <option key={u} value={u}>{u}</option>
+          ))}
+        </select>
+      </div>
+      <p className="help">Desde la ficha del medicamento podrás descontar cada toma con un toque.</p>
+    </section>
   );
 }
 

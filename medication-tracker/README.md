@@ -26,6 +26,9 @@ foto del envase, fecha de vencimiento (manual o leída con la cámara) e informa
      contraindicaciones, efectos secundarios y notas.
 - **Ficha del medicamento** con foto ampliable, cuenta regresiva de vencimiento, secciones
   desplegables (contraindicaciones resaltadas), compartir, editar y eliminar con **Deshacer**.
+- **Cantidad**: cuántas unidades trae el envase nuevo y cuántas quedan (se sugiere desde la foto,
+  p. ej. "20 comprimidos", o desde los envases registrados en CIMA). En la ficha: "Tomé 1", "+1" y
+  "Envase nuevo"; aviso "Quedan pocas" (≤ 20 %) y filtro en la lista.
 - **Vencimientos**: agrupados en Vencidos / Este mes / Próximos 3 meses / Más adelante / Sin fecha.
 - **Ajustes**: tema claro / oscuro / sistema, exportar e importar respaldo (incluye fotos).
 - **Privado**: los datos y fotos se guardan solo en el teléfono (IndexedDB). El OCR (Tesseract,

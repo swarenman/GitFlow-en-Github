@@ -47,7 +47,14 @@ export function analyzePackageText({ text, words }) {
     : /gotas|colirio/.test(t) ? 'gotas'
     : '';
 
+  const packMatch = t.match(/(?:^|[^\d.,])(\d{1,3})\s*(comprimidos?|capsulas?|tabletas?|grageas?|sobres?|ampollas?|parches?|dosis|unidades)\b/);
+  const packSize = packMatch && Number(packMatch[1]) > 1 ? Number(packMatch[1]) : null;
+  const UNIT_FIX = { comprimido: 'comprimidos', capsula: 'cápsulas', capsulas: 'cápsulas', tableta: 'tabletas', gragea: 'grageas', sobre: 'sobres', ampolla: 'ampollas', parche: 'parches' };
+  const packUnit = packMatch ? UNIT_FIX[packMatch[2]] || packMatch[2] : '';
+
   return {
+    packSize,
+    packUnit,
     formHint,
     queries: candidates,
     words: [...seen],

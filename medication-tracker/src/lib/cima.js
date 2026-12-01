@@ -245,7 +245,20 @@ export async function getMedicationInfo(nregistro) {
   const prospecto = (med.docs || []).find((d) => d.tipo === 2);
   const formName = med.formaFarmaceuticaSimplificada?.nombre || med.formaFarmaceutica?.nombre || '';
 
+  // Tamaños de envase comercializados (ej: "..., 30 comprimidos").
+  const packSizes = [];
+  for (const pr of (med.presentaciones || []).filter((x) => x.comerc !== false)) {
+    const m = (pr.nombre || '').match(/,\s*(\d+)\s+([^,]+)$/);
+    if (!m) continue;
+    const n = Number(m[1]);
+    let unit = m[2].trim().toLowerCase().split(/\s+/)[0].replace(/^capsulas?$/, 'cápsulas');
+    if (/^(frasco|tubo|envase|blister|bl[ií]ster|caja)/.test(unit)) continue;
+    if (!packSizes.some((x) => x.n === n)) packSizes.push({ n, unit });
+  }
+  packSizes.sort((a, b) => a.n - b.n);
+
   return {
+    packSizes,
     name: friendlyName(med.nombre),
     officialName: med.nombre,
     activeIngredient: actives.join(' + '),

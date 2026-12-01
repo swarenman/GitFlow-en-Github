@@ -437,10 +437,15 @@ img {
   place-items: center;
   overflow: hidden;
 }
+.thumb.has-img {
+  background: #fff;
+  border: 1px solid var(--border);
+}
 .thumb img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  padding: 3px;
 }
 
 /* ---------- badges ---------- */
@@ -601,10 +606,15 @@ img {
   background: var(--surface-2);
   margin-bottom: 8px;
 }
+.hero-photo:not(.placeholder) {
+  background: #fff;
+  border: 1px solid var(--border);
+}
 .hero-photo img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  padding: 8px;
 }
 .hero-photo.placeholder {
   display: grid;
@@ -1004,12 +1014,15 @@ img {
 }
 .photo-box.has-photo {
   border-style: solid;
-  border-color: transparent;
+  border-width: 1px;
+  border-color: var(--border);
+  background: #fff;
 }
 .photo-box img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  padding: 6px;
 }
 .photo-empty {
   display: flex;
@@ -1516,5 +1529,155 @@ button.list-row:hover {
   color: var(--ok);
 }
 .photo-status.warn svg {
+  color: var(--soon);
+}
+
+/* ---------- cantidad ---------- */
+.num-stepper {
+  display: flex;
+  align-items: stretch;
+  height: 52px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  overflow: hidden;
+}
+.num-stepper:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.num-stepper button {
+  width: 48px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: var(--primary);
+}
+.num-stepper button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.field .num-stepper input {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0 4px;
+  text-align: center;
+  font-size: 1.125rem;
+  font-weight: 700;
+  background: transparent;
+  box-shadow: none;
+  -moz-appearance: textfield;
+}
+.num-stepper input::-webkit-outer-spin-button,
+.num-stepper input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.qty-row > .field {
+  flex: 1 1 150px;
+}
+.unit-field {
+  max-width: 220px;
+}
+.pack-suggest {
+  display: grid;
+  gap: 4px;
+}
+.stock-card {
+  padding: 16px;
+  margin-bottom: 12px;
+  display: grid;
+  gap: 10px;
+}
+.stock-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+}
+.stock-head > svg {
+  color: var(--primary);
+}
+.stock-title {
+  flex: 1;
+  font-weight: 600;
+  color: var(--text);
+}
+.stock-count {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text-2);
+}
+.stock-count strong {
+  font-size: 2rem;
+  line-height: 1;
+  color: var(--text);
+}
+.stock-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.stock-bar div {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--ok);
+  transition: width 0.25s;
+}
+.stock-low .stock-bar div {
+  background: var(--soon);
+}
+.stock-empty .stock-bar div {
+  background: var(--danger);
+}
+.stock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.stock-actions .btn {
+  flex: 1 1 auto;
+  padding: 0 14px;
+}
+.empty-stock {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+}
+.empty-stock > svg:first-child {
+  color: var(--primary);
+}
+.empty-stock span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.empty-stock small {
+  color: var(--text-2);
+  font-size: 0.8125rem;
+}
+.med-stock {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.med-stock.stock-low {
+  color: var(--soon);
+  font-weight: 600;
+}
+.med-stock.stock-empty {
+  color: var(--danger);
+  font-weight: 600;
+}
+.chip-low .chip-count {
+  background: var(--soon-bg);
   color: var(--soon);
 }

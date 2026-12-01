@@ -39,6 +39,9 @@ export function emptyMed() {
     officialName: '',
     prospectoUrl: '',
     source: null,
+    packSize: null,
+    remaining: null,
+    unit: '',
   };
 }
 
@@ -85,4 +88,37 @@ export function countByStatus(meds) {
 
 export function formLabel(id) {
   return FORMS.find((f) => f.id === id)?.label || 'Otro';
+}
+
+/* ---------- Cantidad (stock) ---------- */
+
+export const UNITS = ['comprimidos', 'cápsulas', 'tabletas', 'grageas', 'sobres', 'ampollas', 'parches', 'dosis', 'ml', 'g', 'unidades'];
+
+export function defaultUnit(form) {
+  return (
+    { tableta: 'comprimidos', capsula: 'cápsulas', sobre: 'sobres', inyeccion: 'ampollas', inhalador: 'dosis', jarabe: 'ml', gotas: 'ml', crema: 'g' }[form] ||
+    'unidades'
+  );
+}
+
+export const unitOf = (med) => med.unit || defaultUnit(med.form);
+
+const hasNum = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v));
+
+/** none | empty | low | ok */
+export function stockStatus(med) {
+  if (!hasNum(med.remaining)) return 'none';
+  const r = Number(med.remaining);
+  if (r <= 0) return 'empty';
+  const pack = hasNum(med.packSize) ? Number(med.packSize) : 0;
+  if (pack ? r <= Math.max(2, Math.ceil(pack * 0.2)) : r <= 3) return 'low';
+  return 'ok';
+}
+
+export function stockText(med, { short = false } = {}) {
+  if (!hasNum(med.remaining)) return hasNum(med.packSize) ? `Envase de ${med.packSize}${short ? '' : ` ${unitOf(med)}`}` : '';
+  const r = Number(med.remaining);
+  if (r <= 0) return 'Se acabó';
+  const of = hasNum(med.packSize) ? ` de ${med.packSize}` : '';
+  return short && of ? `Quedan ${r}${of}` : `Quedan ${r}${of} ${unitOf(med)}`;
 }
