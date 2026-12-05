@@ -86,7 +86,7 @@ function rank(items, query) {
       const dosePartial = doses.filter((d) => n.includes(d)).length - doseExact;
       // Combinaciones (ej. "+ ácido clavulánico 125 mg") bajan un poco.
       const extraDoses = Math.max(0, (n.match(/\d(mg|g|ml|mcg|ui)\b/g) || []).length - doses.length);
-      const match = nameHits === names.length && doseExact === doses.length && !/\+/.test(n);
+      const match = nameHits === names.length && doseExact === doses.length && !/\+/.test(n) && (!doses.length || !extraDoses);
       const score = nameHits * 2 + doseExact * 3 + dosePartial - Math.min(2, extraDoses) - (/\+/.test(n) ? 1 : 0);
       return { ...it, match, nameHits, score };
     })
