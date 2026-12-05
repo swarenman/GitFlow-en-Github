@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BriefcaseMedical, CalendarClock, Settings } from 'lucide-react';
+import { BriefcaseMedical, CalendarClock, ScanText, Settings } from 'lucide-react';
 import { deleteMed, getAllMeds, saveMed } from './lib/db.js';
 import { Snackbar } from './components/ui.jsx';
 import ListScreen from './screens/ListScreen.jsx';
@@ -7,6 +7,7 @@ import DetailScreen from './screens/DetailScreen.jsx';
 import FormScreen from './screens/FormScreen.jsx';
 import ExpiryScreen from './screens/ExpiryScreen.jsx';
 import SettingsScreen from './screens/SettingsScreen.jsx';
+import PrescriptionScreen from './screens/PrescriptionScreen.jsx';
 import { navigate, parseHash } from './lib/router.js';
 
 export default function App() {
@@ -59,8 +60,8 @@ export default function App() {
   if (meds === null) return <div className="loading" aria-busy="true" />;
 
   const current = meds.find((m) => m.id === route.id);
-  const tab = ['expiry', 'settings'].includes(route.name) ? route.name : 'home';
-  const showNav = ['home', 'expiry', 'settings'].includes(route.name);
+  const tab = ['expiry', 'recipe', 'settings'].includes(route.name) ? route.name : 'home';
+  const showNav = ['home', 'expiry', 'recipe', 'settings'].includes(route.name);
 
   let screen;
   switch (route.name) {
@@ -72,13 +73,16 @@ export default function App() {
       );
       break;
     case 'new':
-      screen = <FormScreen onSave={handleSave} />;
+      screen = <FormScreen onSave={handleSave} prefill={route.id ? { name: safeDecode(route.id) } : undefined} />;
       break;
     case 'edit':
       screen = current ? <FormScreen initial={current} onSave={handleSave} /> : <NotFound />;
       break;
     case 'expiry':
       screen = <ExpiryScreen meds={meds} />;
+      break;
+    case 'recipe':
+      screen = <PrescriptionScreen meds={meds} />;
       break;
     case 'settings':
       screen = <SettingsScreen meds={meds} onImported={reload} notify={(message) => setSnack({ message })} />;
@@ -94,6 +98,7 @@ export default function App() {
         <nav className="bottom-nav" aria-label="Navegación principal">
           <NavItem icon={BriefcaseMedical} label="Botiquín" active={tab === 'home'} onClick={() => navigate('home')} />
           <NavItem icon={CalendarClock} label="Vencimientos" active={tab === 'expiry'} onClick={() => navigate('expiry')} />
+          <NavItem icon={ScanText} label="Receta" active={tab === 'recipe'} onClick={() => navigate('recipe')} />
           <NavItem icon={Settings} label="Ajustes" active={tab === 'settings'} onClick={() => navigate('settings')} />
         </nav>
       )}
@@ -111,6 +116,14 @@ function NavItem({ icon: Icon, label, active, onClick }) {
       <span className="nav-label">{label}</span>
     </button>
   );
+}
+
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 function NotFound() {

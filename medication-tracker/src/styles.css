@@ -1681,3 +1681,177 @@ button.list-row:hover {
   background: var(--soon-bg);
   color: var(--soon);
 }
+
+/* ---------- Receta ---------- */
+.rx-intro-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.rx-manual,
+.rx-edit {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  margin: 0 16px 12px;
+}
+.rx-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0 16px 12px;
+}
+.rx-pill {
+  border-radius: var(--radius-sm);
+  padding: 10px 8px;
+  text-align: center;
+  display: grid;
+  gap: 2px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.rx-pill strong {
+  font-size: 1.5rem;
+  line-height: 1.1;
+}
+.rx-pill-ok { background: var(--ok-bg); color: var(--ok); }
+.rx-pill-soon { background: var(--soon-bg); color: var(--soon); }
+.rx-pill-expired { background: var(--danger-bg); color: var(--danger); }
+.rx-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.rx-list .rx-edit {
+  margin: 0;
+}
+.rx-item {
+  display: grid;
+  gap: 10px;
+  padding: 14px 14px 14px 16px;
+  border-left: 4px solid var(--border);
+}
+.rx-item.rx-have { border-left-color: var(--ok); }
+.rx-item.rx-check { border-left-color: var(--soon); }
+.rx-item.rx-missing { border-left-color: var(--danger); }
+.rx-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.rx-title {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.rx-name {
+  text-align: left;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.rx-dose {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.rx-instr {
+  color: var(--text-2);
+}
+.rx-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+.rx-status-have { color: var(--ok); }
+.rx-status-check { color: var(--soon); }
+.rx-status-missing { color: var(--danger); }
+.rx-owned {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-height: 56px;
+}
+.rx-owned > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rx-owned small {
+  color: var(--text-2);
+}
+.rx-owned .rx-issue {
+  color: var(--soon);
+  font-weight: 600;
+}
+.rx-buy {
+  display: grid;
+  gap: 8px;
+}
+.rx-buy-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.rx-pharmacies {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pharmacy-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.9375rem;
+  text-decoration: none;
+}
+.pharmacy-btn:hover,
+.pharmacy-btn:focus-visible {
+  border-color: var(--ph);
+}
+.pharmacy-btn svg {
+  margin-left: auto;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.ph-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ph);
+  flex-shrink: 0;
+}
+.rx-buy .text-btn {
+  justify-self: start;
+}
+.rx-footer {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+}
+.help.center {
+  text-align: center;
+}

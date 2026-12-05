@@ -31,9 +31,9 @@ function joinDate({ y, m, d }) {
   return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export default function FormScreen({ initial, onSave }) {
+export default function FormScreen({ initial, prefill, onSave }) {
   const editing = Boolean(initial);
-  const [med, setMed] = useState(() => ({ ...emptyMed(), ...initial }));
+  const [med, setMed] = useState(() => ({ ...emptyMed(), ...prefill, ...initial }));
   const [step, setStep] = useState(0);
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);

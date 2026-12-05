@@ -29,6 +29,11 @@ foto del envase, fecha de vencimiento (manual o leída con la cámara) e informa
 - **Cantidad**: cuántas unidades trae el envase nuevo y cuántas quedan (se sugiere desde la foto,
   p. ej. "20 comprimidos", o desde los envases registrados en CIMA). En la ficha: "Tomé 1", "+1" y
   "Envase nuevo"; aviso "Quedan pocas" (≤ 20 %) y filtro en la lista.
+- **Receta**: fotografía la receta médica (o escribe los nombres). Se leen los medicamentos, la dosis y
+  las indicaciones, y se comparan con tu botiquín: *Lo tienes*, *Lo tienes, pero revisa* (otra
+  concentración, vencido, por vencer o se acabó) o *No lo tienes*. Para lo que falta hay botones que abren
+  la búsqueda en **Cruz Verde, Ahumada, Salcobrand y Dr. Simi** para ver precio y comprar, y un atajo
+  para agregarlo al botiquín. Funciona mejor con recetas impresas o electrónicas.
 - **Vencimientos**: agrupados en Vencidos / Este mes / Próximos 3 meses / Más adelante / Sin fecha.
 - **Ajustes**: tema claro / oscuro / sistema, exportar e importar respaldo (incluye fotos).
 - **Privado**: los datos y fotos se guardan solo en el teléfono (IndexedDB). El OCR (Tesseract,
@@ -80,13 +85,14 @@ publiques `dist/`) desde el teléfono:
 ```
 src/
   App.jsx               navegación (hash) y estado global
-  screens/              Botiquín, Detalle, Formulario, Vencimientos, Ajustes
+  screens/              Botiquín, Detalle, Formulario, Receta, Vencimientos, Ajustes
   components/ui.jsx     tarjetas, badges, acordeón, bottom sheet, snackbar
   lib/db.js             almacenamiento local (IndexedDB) + respaldo
   lib/dates.js          estados de vencimiento y detección de fechas en texto OCR
   lib/ocr.js            OCR (Tesseract.js): texto del envase y lectura de la fecha
   lib/preprocess.js     procesamiento de imagen para el OCR (recorte, giro, umbrales)
   lib/identify.js       detecta nombre probable, concentración y fechas en el texto leído
+  lib/prescription.js   lectura de recetas, comparación con el botiquín y enlaces a farmacias
   lib/cima.js           búsqueda en CIMA (AEMPS) y resumen del prospecto
   components/DateScanner.jsx  escáner de fecha con recuadro ajustable
   lib/image.js          compresión de fotos
