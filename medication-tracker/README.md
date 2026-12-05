@@ -42,8 +42,11 @@ foto del envase, fecha de vencimiento (manual o leída con la cámara) e informa
   español + inglés) corre dentro del teléfono y funciona sin conexión; ninguna foto se envía a
   servidores. Solo la búsqueda de información (el nombre leído) se consulta en CIMA y requiere internet.
 
-> CIMA es el registro de España: si tu marca comercial no aparece (p. ej. en Latinoamérica),
-> busca por el principio activo ("paracetamol", "loratadina"…).
+> **Marcas de Chile:** con el servidor de farmacias configurado (ver [`cloudflare/`](./cloudflare/README.md)),
+> la foto se busca primero entre los productos vendidos en Chile (Ahumada y Dr. Simi): marca, principio activo,
+> concentración, registro ISP, foto del envase, para qué sirve, dosis y precauciones. Lo que falte
+> (contraindicaciones, efectos secundarios) se completa por principio activo desde CIMA (España).
+> Sin el servidor se usa solo CIMA; si tu marca no aparece, busca por el principio activo.
 
 ## Diseño (UX/UI)
 
@@ -95,6 +98,7 @@ src/
   lib/preprocess.js     procesamiento de imagen para el OCR (recorte, giro, umbrales)
   lib/identify.js       detecta nombre probable, concentración y fechas en el texto leído
   lib/prescription.js   lectura de recetas, comparación con el botiquín y enlaces a farmacias
+  lib/chile.js          productos vendidos en Chile (vía el servidor de farmacias)
   lib/cima.js           búsqueda en CIMA (AEMPS) y resumen del prospecto
   components/DateScanner.jsx  escáner de fecha con recuadro ajustable
   lib/image.js          compresión de fotos

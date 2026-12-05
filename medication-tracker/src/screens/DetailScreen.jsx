@@ -129,11 +129,18 @@ export default function DetailScreen({ med, onDelete, onUpdate }) {
           <div>
             <strong>Fuente: {med.source?.name || 'prospecto oficial'}</strong>
             {med.officialName && <small>{med.officialName}{med.source?.lab ? ` · ${med.source.lab}` : ''}</small>}
+            {med.source?.registro && <small>Registro ISP: {med.source.registro}</small>}
           </div>
-          {med.prospectoUrl && (
+          {med.prospectoUrl ? (
             <a className="btn btn-tonal sm" href={med.prospectoUrl} target="_blank" rel="noreferrer">
               Prospecto <ExternalLink size={14} aria-hidden="true" />
             </a>
+          ) : (
+            med.source?.url && (
+              <a className="btn btn-tonal sm" href={med.source.url} target="_blank" rel="noreferrer">
+                Ver producto <ExternalLink size={14} aria-hidden="true" />
+              </a>
+            )
           )}
         </div>
       )}

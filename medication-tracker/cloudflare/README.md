@@ -1,8 +1,11 @@
-# Servidor de precios (Cloudflare Worker)
+# Servidor de farmacias (Cloudflare Worker)
 
-La app no puede consultar los precios de las farmacias directamente desde el teléfono (los sitios
-lo bloquean). Este pequeño servidor gratuito lo hace por ella: recibe el nombre del medicamento,
-busca en las farmacias y devuelve los productos con su precio y enlace.
+La app no puede consultar las farmacias directamente desde el teléfono (los sitios lo bloquean).
+Este pequeño servidor gratuito lo hace por ella:
+
+- **Precios** de los medicamentos de una receta (`/?q=`).
+- **Marcas vendidas en Chile** para identificar la caja desde la foto (`/productos`, `/detalle`),
+  con registro ISP, principio activo, concentración y la **foto del envase** (`/imagen`).
 
 | Farmacia   | Precio en la app | Cómo                                        |
 |------------|------------------|---------------------------------------------|
@@ -28,6 +31,11 @@ busca en las farmacias y devuelve los productos con su precio y enlace.
 
 El plan gratuito de Cloudflare permite 100.000 consultas al día; los resultados se guardan en caché
 1 hora.
+
+## Actualizar el código
+
+Cuando el código cambie, abre tu worker en Cloudflare → **Edit code** → borra todo → pega la versión
+nueva → **Deploy**. La dirección no cambia, así que no hay que tocar nada en la app.
 
 ## Si publicas la app en otra dirección
 

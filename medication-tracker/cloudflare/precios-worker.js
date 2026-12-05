@@ -1,8 +1,12 @@
 /**
- * Mi Botiquín – servidor de precios (Cloudflare Worker).
+ * Mi Botiquín – servidor de precios y productos de Chile (Cloudflare Worker).
  *
- * GET /?q=amoxicilina 500mg
+ * GET /?q=amoxicilina 500mg            precios por farmacia
  *   → { query, pharmacies: [{ id, name, searchUrl, ok, items: [{ name, price, listPrice, url, image, match }] }] }
+ * GET /productos?q=kitadol&dosis=500mg  productos vendidos en Chile (marcas chilenas) para identificar la caja
+ *   → { items: [{ id, source, name, brand, lab, image, url, price, active, dosage, form, packSize, registro, uses, posology, precautions }] }
+ * GET /detalle?url=<ficha de Ahumada>   datos de la ficha: principio activo, registro ISP, marca, laboratorio…
+ * GET /imagen?url=<foto del producto>   devuelve la foto (para guardarla en la app)
  *
  * Consulta las búsquedas públicas de cada farmacia y devuelve los primeros productos con su precio.
  * Las farmacias sin lector de precios devuelven solo el enlace de búsqueda.
@@ -116,12 +120,22 @@ async function drSimi(q) {
   return (Array.isArray(data) ? data : []).map((p) => {
     const item = p.items?.[0];
     const offer = item?.sellers?.[0]?.commertialOffer || {};
+    const spec = (k) => (Array.isArray(p[k]) ? decode(p[k][0]) : '');
     return {
       name: p.productName,
       price: offer.AvailableQuantity > 0 ? money(offer.Price) : null,
       listPrice: offer.ListPrice > offer.Price ? money(offer.ListPrice) : null,
       url: p.link || `https://www.drsimi.cl/${p.linkText}/p`,
       image: item?.images?.[0]?.imageUrl || null,
+      lab: p.brand || '',
+      active: spec('Principio Activo'),
+      registro: spec('Registro Sanitario'),
+      form: spec('Forma farmacéutica'),
+      packSize: Number(spec('Cantidad por envase')) || null,
+      uses: spec('Para qué se usa el medicamento'),
+      posology: spec('Dosis y consejos de administración'),
+      precautions: spec('Precauciones de uso'),
+      requiresPrescription: /receta/i.test(spec('Condición de Venta')),
     };
   });
 }
@@ -144,6 +158,7 @@ async function ahumadaPage(term) {
   return tiles.map((t) => {
     const link = t.match(/class="pdp-link"[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
     const img = t.match(/class="tile-image"[\s\S]*?src="([^"]+)"/);
+    const lab = t.match(/class="product-tile-brand"[\s\S]*?>([^<]+)<\/span>/);
     const sales = t.match(/class="sales[\s\S]*?\$\s*([\d.]+)/);
     const list = t.match(/strike-through list[\s\S]*?content="(\d+)"/);
     const unavailable = /data-is-unavailable="true"/.test(t);
@@ -155,9 +170,112 @@ async function ahumadaPage(term) {
       listPrice: listPrice && price && listPrice > price ? listPrice : null,
       url: link ? new URL(decode(link[1]), base).href : null,
       image: img ? decode(img[1]) : null,
+      lab: lab ? decode(lab[1]) : '',
     };
   });
 }
+
+/** Ficha de producto de Ahumada: tabla de atributos + texto de la ficha técnica. */
+async function ahumadaDetail(url) {
+  const html = await (await get(url, 'text/html')).text();
+  const attrs = {};
+  for (const m of html.matchAll(/<th[^>]*>([\s\S]*?)<\/th>\s*<td[^>]*>([\s\S]*?)<\/td>/g)) {
+    const k = norm(decode(m[1].replace(/<[^>]+>/g, '')));
+    if (!(k in attrs)) attrs[k] = decode(m[2].replace(/<[^>]+>/g, ''));
+  }
+  let ld = {};
+  const ldm = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  try {
+    ld = JSON.parse(ldm?.[1] || '{}');
+  } catch {
+    /* sin datos estructurados */
+  }
+  // Texto de la ficha técnica: líneas entre "Ficha Técnica" y el aviso del ISP.
+  const lines = html
+    .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, '')
+    .replace(/<[^>]+>/g, '\n')
+    .split('\n')
+    .map((l) => decode(l))
+    .filter(Boolean);
+  const start = lines.findIndex((l) => /^ficha t[eé]cnica$/i.test(l));
+  const info = [];
+  if (start >= 0) {
+    for (const l of lines.slice(start + 1, start + 40)) {
+      if (/^para informaci[oó]n acerca|^mostrar m[aá]s|^principio activo$/i.test(l)) break;
+      info.push(l);
+    }
+  }
+  const image = Array.isArray(ld.image) ? ld.image[0] : ld.image;
+  return {
+    name: ld.name || '',
+    brand: attrs.marca || ld.brand?.name || '',
+    lab: attrs.laboratorio || '',
+    active: attrs['principio activo'] || '',
+    registro: attrs['registro sanitario'] || '',
+    dosage: attrs.concentracion || '',
+    form: attrs['forma farmaceutica'] || '',
+    info: info.join(' ').slice(0, 1500),
+    image: image || null,
+    price: money(ld.offers?.price),
+  };
+}
+
+/* ---------- Productos de Chile (identificar la caja) ---------- */
+
+const doseOf = (name) => {
+  const m = (name || '').match(/(\d+(?:[.,]\d+)?)\s*(mg|g|mcg|ui|%)(\s*\/\s*\d*\s*ml)?/i);
+  return m ? `${m[1].replace(',', '.')} ${m[2].toLowerCase()}${m[3] ? m[3].replace(/\s/g, '').toLowerCase() : ''}` : '';
+};
+const bigImage = (url) => (url ? url.replace(/\?sw=\d+&(amp;)?sh=\d+/, '?sw=800&sh=800') : url);
+
+async function chileProducts(q, dose) {
+  const query = [q, dose].filter(Boolean).join(' ');
+  const [ahu, simi] = await Promise.all([ahumada(query).catch(() => []), drSimi(q).catch(() => [])]);
+  const items = [
+    ...ahu.map((it) => ({ ...it, source: 'ahumada' })),
+    ...simi.map((it) => ({ ...it, source: 'drsimi' })),
+  ]
+    .filter((it) => it.name && it.url)
+    .map((it) => ({
+      id: `${it.source}:${it.url}`,
+      source: it.source,
+      name: it.name,
+      lab: it.lab || '',
+      image: bigImage(it.image),
+      url: it.url,
+      price: it.price,
+      active: it.active || '',
+      dosage: doseOf(it.name),
+      form: it.form || '',
+      packSize: it.packSize || null,
+      registro: it.registro || '',
+      uses: it.uses || '',
+      posology: it.posology || '',
+      precautions: it.precautions || '',
+      requiresPrescription: it.requiresPrescription || false,
+    }));
+  const words = norm(q).split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+  const d = norm(dose || '').replace(/\s/g, '');
+  const score = (it) => {
+    const n = norm(it.name);
+    let sc = 0;
+    words.forEach((w, i) => {
+      if (new RegExp(`(^|[^a-z])${w}`).test(n)) sc += i === 0 ? 6 : 2;
+    });
+    if (n.startsWith(words[0] || '~')) sc += 3;
+    if (d && n.replace(/\s/g, '').includes(d)) sc += 4;
+    if (it.price) sc += 1;
+    return sc;
+  };
+  return items
+    .map((it) => ({ it, sc: score(it) }))
+    .filter((x) => x.sc >= 2)
+    .sort((a, b) => b.sc - a.sc)
+    .slice(0, 12)
+    .map((x) => x.it);
+}
+
+const IMAGE_HOSTS = /(^|\.)(farmaciasahumada\.cl|vteximg\.com\.br|vtexassets\.com|drsimi\.cl)$/;
 
 /* ---------- servidor ---------- */
 
@@ -178,6 +296,35 @@ export default {
 
     const url = new URL(request.url);
     const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
+    const json = (data, status = 200) =>
+      new Response(JSON.stringify(data), {
+        status,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${CACHE_SECONDS}`, ...cors(origin) },
+      });
+
+    try {
+      if (url.pathname === '/productos') {
+        if (q.length < 3) return json({ items: [] });
+        const dose = (url.searchParams.get('dosis') || '').slice(0, 20);
+        return json({ items: await chileProducts(q, dose) });
+      }
+      if (url.pathname === '/detalle') {
+        const target = new URL(url.searchParams.get('url') || '');
+        if (target.protocol !== 'https:' || target.hostname !== 'www.farmaciasahumada.cl') return json({ error: 'url no permitida' }, 400);
+        return json(await ahumadaDetail(target.href));
+      }
+      if (url.pathname === '/imagen') {
+        const target = new URL(url.searchParams.get('url') || '');
+        if (target.protocol !== 'https:' || !IMAGE_HOSTS.test(target.hostname)) return json({ error: 'url no permitida' }, 400);
+        const img = await get(target.href, 'image/*');
+        const type = img.headers.get('Content-Type') || '';
+        if (!type.startsWith('image/')) return json({ error: 'no es una imagen' }, 400);
+        return new Response(img.body, { headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400', ...cors(origin) } });
+      }
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+
     if (!q) {
       return Response.json(
         { ok: true, message: 'Servidor de precios de Mi Botiquín. Usa ?q=nombre del medicamento' },
@@ -201,7 +348,9 @@ export default {
         const base = { id: p.id, name: p.name, searchUrl: p.searchUrl(q) };
         if (!p.fetchItems) return { ...base, ok: false, reason: 'sin-lector', items: [] };
         try {
-          const items = rank(await p.fetchItems(q), q);
+          const items = rank(await p.fetchItems(q), q).map(({ name, price, listPrice, url: link, image, match }) => ({
+            name, price, listPrice, url: link, image, match,
+          }));
           return { ...base, ok: true, items };
         } catch (e) {
           return { ...base, ok: false, reason: String(e.message || e), items: [] };

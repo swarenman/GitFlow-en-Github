@@ -1942,3 +1942,12 @@ button.list-row:hover {
 .ok-text {
   color: var(--ok);
 }
+.link-btn {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--primary);
+  text-decoration: underline;
+  background: none;
+}

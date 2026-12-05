@@ -9,6 +9,8 @@ import { compressImage } from '../lib/image.js';
 import { readPackageText } from '../lib/ocr.js';
 import { analyzePackageText } from '../lib/identify.js';
 import { downloadPhoto, findOfficialPhoto, getMedicationInfo, searchMedications } from '../lib/cima.js';
+import { downloadChilePhoto, findChilePhoto, getChileInfo, hasChileApi, searchChile } from '../lib/chile.js';
+import { navigate } from '../lib/router.js';
 import { formatDate, relativeExpiry } from '../lib/dates.js';
 import { defaultUnit, emptyMed, FORMS, INFO_FIELDS, UNITS, unitOf } from '../lib/meds.js';
 import { goBack } from '../lib/router.js';
@@ -42,18 +44,22 @@ export default function FormScreen({ initial, prefill, onSave }) {
   // Búsqueda de la imagen oficial del envase (con respaldo: la foto de la cámara).
   const [photoSearch, setPhotoSearch] = useState({ state: 'idle' });
   const set = (k, v) => setMed((p) => ({ ...p, [k]: v }));
-  const patch = (obj) => setMed((p) => ({ ...p, ...obj }));
+  const patch = (obj) => setMed((p) => ({ ...p, ...(typeof obj === 'function' ? obj(p) : obj) }));
 
   const fetchOfficialPhoto = async (m, { silent = false } = {}) => {
     if (!m.name || m.name.trim().length < 3) return null;
     setPhotoSearch({ state: 'loading', silent });
     try {
-      const found = await findOfficialPhoto({ id: m.source?.id, officialName: m.officialName, name: m.name, dosage: m.dosage });
+      // Primero productos vendidos en Chile; si no hay, la base de España (CIMA).
+      let found = hasChileApi() ? await findChilePhoto({ name: m.name, dosage: m.dosage }).catch(() => null) : null;
+      if (!found && !m.source?.registro) {
+        found = await findOfficialPhoto({ id: m.source?.id, officialName: m.officialName, name: m.name, dosage: m.dosage });
+      }
       if (!found) {
         setPhotoSearch({ state: 'none', silent });
         return null;
       }
-      const blob = await compressImage(await downloadPhoto(found.url));
+      const blob = await compressImage(await (found.chile ? downloadChilePhoto(found.url) : downloadPhoto(found.url)));
       setMed((p) => ({ ...p, _userPhoto: p._userPhoto || (p._officialPhoto ? null : p.photo), _officialPhoto: blob, photo: blob }));
       setPhotoSearch({ state: 'found', exact: found.exact, match: found.match, label: found.label, silent });
       return found;
@@ -177,19 +183,25 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
   const url = usePhotoURL(med.photo);
   const [query, setQuery] = useState('');
 
-  const runSearch = async (q, hints = ident.hints || {}) => {
+  const runSearch = async (q, hints = ident.hints || {}, { origin = hasChileApi() ? 'chile' : 'cima' } = {}) => {
     if (!q || q.trim().length < 3) return;
     setQuery(q);
-    setIdent((s) => ({ ...s, state: 'searching', hints }));
+    setIdent((s) => ({ ...s, state: 'searching', hints, origin }));
     try {
-      let results = await searchMedications(q, hints);
+      const search = origin === 'chile' ? (x) => searchChile(x, hints).catch(() => []) : (x) => searchMedications(x, hints);
+      let results = await search(q);
       // Si la primera palabra no da resultados, prueba con las siguientes leídas del envase.
       for (const alt of (hints.queries || []).filter((x) => x !== q)) {
         if (results.length) break;
-        results = await searchMedications(alt, hints);
+        results = await search(alt);
         if (results.length) setQuery(alt);
       }
-      setIdent((s) => ({ ...s, state: 'results', results }));
+      // Sin resultados en Chile: probamos la base de España.
+      if (!results.length && origin === 'chile') {
+        results = await searchMedications(q, hints).catch(() => []);
+        origin = 'cima';
+      }
+      setIdent((s) => ({ ...s, state: 'results', results, origin }));
     } catch (e) {
       setIdent((s) => ({ ...s, state: 'error', error: e.message }));
     }
@@ -234,9 +246,41 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
     if (!editing || !med.name) identify(photo);
   };
 
+  const chooseChile = async (result) => {
+    const info = await getChileInfo(result);
+    const { imageUrl, requiresPrescription, packSizes, ...fields } = info;
+    const update = {};
+    for (const k of AUTO_FIELDS) if (fields[k]) update[k] = fields[k];
+    if (!update.dosage && ident.hints?.dosage) update.dosage = ident.hints.dosage;
+    update._packSizes = packSizes;
+    if (packSizes.length === 1 && !med.packSize) {
+      update.packSize = packSizes[0].n;
+      if (med.remaining == null) update.remaining = packSizes[0].n;
+      update.unit = packSizes[0].unit;
+    }
+    patch(update);
+    if (imageUrl) {
+      setIdent((s) => ({ ...s, state: 'photo' }));
+      setPhotoSearch({ state: 'loading' });
+      try {
+        const blob = await compressImage(await downloadChilePhoto(imageUrl));
+        patch((p) => ({ _userPhoto: p._userPhoto || (p._officialPhoto ? null : p.photo), _officialPhoto: blob, photo: blob }));
+        setPhotoSearch({ state: 'found', exact: true });
+      } catch (e) {
+        console.warn('No se pudo descargar la foto del producto', e);
+        setPhotoSearch({ state: 'none' });
+      }
+    }
+    setIdent((s) => ({ ...s, state: 'filled', requiresPrescription, filledFrom: 'chile' }));
+  };
+
   const choose = async (result) => {
     setIdent((s) => ({ ...s, state: 'loading', chosen: result }));
     try {
+      if (result.source === 'chile') {
+        await chooseChile(result);
+        return;
+      }
       const info = await getMedicationInfo(result.id);
       const { officialPhotoUrl, requiresPrescription, ...fields } = info;
       const update = {};
@@ -253,7 +297,7 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
       patch(update);
       setIdent((s) => ({ ...s, state: 'photo' }));
       await fetchOfficialPhoto({ ...med, ...update });
-      setIdent((s) => ({ ...s, state: 'filled', requiresPrescription }));
+      setIdent((s) => ({ ...s, state: 'filled', requiresPrescription, filledFrom: 'cima' }));
     } catch (e) {
       setIdent((s) => ({ ...s, state: 'error', error: e.message }));
     }
@@ -303,7 +347,7 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
         ident={ident}
         query={query}
         setQuery={setQuery}
-        onSearch={(q) => runSearch(q)}
+        onSearch={(q, origin) => runSearch(q, undefined, origin ? { origin } : undefined)}
         onChoose={choose}
         onRetry={() => (med._userPhoto || med.photo) && identify(med._userPhoto || med.photo)}
         onDismiss={() => setIdent({ state: 'idle' })}
@@ -483,9 +527,11 @@ function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, on
       ident.state === 'reading'
         ? `Leyendo el envase… ${Math.round((ident.progress || 0) * 100)}%`
         : ident.state === 'searching'
-          ? `Buscando "${query}" en la base oficial…`
+          ? ident.origin === 'chile'
+            ? `Buscando "${query}" en farmacias de Chile…`
+            : `Buscando "${query}" en la base oficial…`
           : ident.state === 'photo'
-            ? 'Buscando la imagen oficial del envase…'
+            ? 'Descargando la foto del producto…'
             : `Descargando la información de ${ident.chosen?.name || 'tu medicamento'}…`;
     return (
       <section className="field-group identify" role="status">
@@ -506,7 +552,9 @@ function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, on
           <div>
             <strong>¡Listo! Completamos los datos de {ident.chosen?.name}.</strong>
             <p className="help">
-              Información oficial de CIMA (AEMPS). Revisa que coincida con tu caja; puedes editar cualquier campo.
+              {ident.filledFrom === 'chile'
+                ? 'Datos del producto vendido en Chile (registro ISP); lo que faltaba se completó por principio activo. Revisa que coincida con tu caja; puedes editar cualquier campo.'
+                : 'Información oficial de CIMA (AEMPS, España). Revisa que coincida con tu caja; puedes editar cualquier campo.'}
               {ident.requiresPrescription ? ' Este medicamento requiere receta.' : ''}
             </p>
           </div>
@@ -560,7 +608,9 @@ function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, on
                 <span className="result-body">
                   <span className="result-name">{r.name}</span>
                   <span className="result-meta">{[r.dosage, r.form && r.form.toLowerCase()].filter(Boolean).join(' · ')}</span>
-                  <span className="result-lab">{r.lab}</span>
+                  <span className="result-lab">
+                    {r.source === 'chile' ? [r.store, r.price && `$${Number(r.price).toLocaleString('es-CL')}`, r.lab].filter(Boolean).join(' · ') : r.lab}
+                  </span>
                 </span>
               </button>
             </li>
@@ -568,9 +618,31 @@ function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, on
         </ul>
       )}
 
-      <p className="help">
-        Si tu marca no aparece (la base es de España), busca por el <strong>principio activo</strong>, por ejemplo "paracetamol".
-      </p>
+      {ident.origin === 'chile' ? (
+        <p className="help">
+          Productos vendidos en Chile (Ahumada y Dr. Simi). ¿No aparece? Prueba con el <strong>principio activo</strong> o{' '}
+          <button type="button" className="link-btn" onClick={() => onSearch(query, 'cima')}>
+            busca en la base de España
+          </button>
+          .
+        </p>
+      ) : hasChileApi() ? (
+        <p className="help">
+          Resultados de la base de España (CIMA).{' '}
+          <button type="button" className="link-btn" onClick={() => onSearch(query, 'chile')}>
+            Buscar marcas de Chile
+          </button>
+        </p>
+      ) : (
+        <p className="help">
+          Estos resultados son de la base de España. Para ver <strong>marcas vendidas en Chile</strong>, configura el servidor
+          de farmacias en{' '}
+          <button type="button" className="link-btn" onClick={() => navigate('settings')}>
+            Ajustes
+          </button>
+          .
+        </p>
+      )}
       <div className="row">
         {hasPhoto && ident.state === 'error' && (
           <button className="btn btn-tonal grow" onClick={onRetry}>
