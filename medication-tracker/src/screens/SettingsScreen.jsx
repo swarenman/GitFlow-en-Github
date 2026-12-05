@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Upload, Moon, Sun, SunMoon, ShieldCheck, Smartphone, ChevronRight } from 'lucide-react';
+import { Download, Upload, Moon, Sun, SunMoon, ShieldCheck, Smartphone, ChevronRight, Store, Loader2 } from 'lucide-react';
 import { exportBackup, importBackup } from '../lib/db.js';
+import { cleanApiUrl, clp, fetchPrices, getPriceApi, setPriceApi } from '../lib/prices.js';
 
 const THEMES = [
   { id: 'system', label: 'Sistema', Icon: SunMoon },
@@ -103,6 +104,8 @@ export default function SettingsScreen({ meds, onImported, notify }) {
         </div>
       </section>
 
+      <PriceServer notify={notify} />
+
       <section className="settings-group">
         <h2 className="group-title">Acerca de</h2>
         <div className="card list-card">
@@ -123,5 +126,67 @@ export default function SettingsScreen({ meds, onImported, notify }) {
         </div>
       </section>
     </main>
+  );
+}
+
+function PriceServer({ notify }) {
+  const [value, setValue] = useState(getPriceApi);
+  const [state, setState] = useState(getPriceApi() ? 'saved' : 'idle'); // idle | testing | saved | error
+
+  const save = async () => {
+    const url = cleanApiUrl(value);
+    if (!url) {
+      setPriceApi('');
+      setValue('');
+      setState('idle');
+      notify('Servidor de precios quitado');
+      return;
+    }
+    setValue(url);
+    setState('testing');
+    try {
+      const data = await fetchPrices('paracetamol', url);
+      setPriceApi(url);
+      setState('saved');
+      const best = data.pharmacies.flatMap((p) => p.items.map((i) => ({ ...i, ph: p.name }))).sort((a, b) => a.price - b.price)[0];
+      notify(best ? `Conectado: paracetamol desde ${clp(best.price)} en ${best.ph}` : 'Conectado al servidor de precios');
+    } catch {
+      setState('error');
+    }
+  };
+
+  return (
+    <section className="settings-group">
+      <h2 className="group-title">Precios en farmacias</h2>
+      <div className="card price-server">
+        <div className="list-row static">
+          <Store size={22} aria-hidden="true" />
+          <span>
+            <strong>Servidor de precios</strong>
+            <small>Dirección de tu servidor en Cloudflare para ver precios al leer una receta.</small>
+          </span>
+        </div>
+        <div className="input-action">
+          <input
+            type="url"
+            inputMode="url"
+            placeholder="https://precios-botiquin.tu-usuario.workers.dev"
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setState('idle');
+            }}
+            aria-label="Dirección del servidor de precios"
+          />
+          <button className="btn btn-primary sm" onClick={save} disabled={state === 'testing'}>
+            {state === 'testing' ? <Loader2 className="spin" size={16} aria-hidden="true" /> : 'Guardar'}
+          </button>
+        </div>
+        {state === 'saved' && <p className="help ok-text">✓ Conectado. Verás precios en la pestaña Receta.</p>}
+        {state === 'error' && (
+          <p className="help error-text">No pudimos conectar. Revisa la dirección y que el servidor esté publicado.</p>
+        )}
+      </div>
+    </section>
   );
 }

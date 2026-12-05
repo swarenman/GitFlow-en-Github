@@ -34,6 +34,8 @@ foto del envase, fecha de vencimiento (manual o leída con la cámara) e informa
   concentración, vencido, por vencer o se acabó) o *No lo tienes*. Para lo que falta hay botones que abren
   la búsqueda en **Cruz Verde, Ahumada, Salcobrand y Dr. Simi** para ver precio y comprar, y un atajo
   para agregarlo al botiquín. Funciona mejor con recetas impresas o electrónicas.
+  Con el **servidor de precios** (Cloudflare Worker gratuito, ver [`cloudflare/`](./cloudflare/README.md))
+  se muestran precios de Dr. Simi y Ahumada dentro de la app, con el más barato destacado.
 - **Vencimientos**: agrupados en Vencidos / Este mes / Próximos 3 meses / Más adelante / Sin fecha.
 - **Ajustes**: tema claro / oscuro / sistema, exportar e importar respaldo (incluye fotos).
 - **Privado**: los datos y fotos se guardan solo en el teléfono (IndexedDB). El OCR (Tesseract,
@@ -96,6 +98,7 @@ src/
   lib/cima.js           búsqueda en CIMA (AEMPS) y resumen del prospecto
   components/DateScanner.jsx  escáner de fecha con recuadro ajustable
   lib/image.js          compresión de fotos
+cloudflare/             servidor de precios (Cloudflare Worker) y guía para publicarlo
 public/                 manifest, íconos y service worker (offline)
 scripts/copy-ocr.mjs    copia el motor OCR e idiomas a public/ocr al compilar
 ```
