@@ -26,16 +26,30 @@ export function analyzePackageText({ text, words }) {
   const candidates = [];
   const sorted = [...(words || [])]
     .filter((w) => w.confidence > 45)
-    .map((w) => ({ ...w, clean: w.text.replace(/[^A-Za-zÁÉÍÓÚÑÜáéíóúñü-]/g, '') }))
+    .map((w, i) => ({ ...w, i, clean: w.text.replace(/[^A-Za-zÁÉÍÓÚÑÜáéíóúñü-]/g, '') }))
     .filter((w) => w.clean.length >= 4 && !STOP.has(normalize(w.clean)) && /[aeiouáéíóú]/i.test(w.clean))
     .sort((a, b) => b.height - a.height || b.confidence - a.confidence);
+  const picked = [];
   for (const w of sorted) {
     const key = normalize(w.clean);
     if (seen.has(key)) continue;
     seen.add(key);
     candidates.push(w.clean);
+    picked.push(w);
     if (candidates.length >= 5) break;
   }
+
+  // Nombre probable: la palabra más grande + la siguiente si es de tamaño parecido
+  // (ej. "GEABIOTICS" + "Flora"), en el orden en que aparecen en la caja.
+  let name = '';
+  if (picked.length) {
+    const pair = picked.slice(0, 2).filter((w) => w.height >= picked[0].height * 0.55);
+    name = pair
+      .sort((a, b) => a.i - b.i)
+      .map((w) => w.clean.charAt(0).toUpperCase() + w.clean.slice(1).toLowerCase())
+      .join(' ');
+  }
+  const queries = name.includes(' ') ? [name, ...candidates] : candidates;
 
   const t = normalize(text || '');
   const formHint =
@@ -56,7 +70,8 @@ export function analyzePackageText({ text, words }) {
     packSize,
     packUnit,
     formHint,
-    queries: candidates,
+    name,
+    queries,
     words: [...seen],
     dosage,
     dates: findExpiryDates(text),

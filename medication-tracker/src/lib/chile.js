@@ -75,16 +75,53 @@ function mapItem(it) {
   };
 }
 
+const normTxt = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/** ¿Palabras parecidas? (errores de lectura o marcas similares: "geabiotics" ~ "qgbiotics") */
+function similarWord(a, b) {
+  if (a.length < 5 || b.length < 5) return false;
+  let suffix = 0;
+  while (suffix < Math.min(a.length, b.length) && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+  if (suffix >= 6) return true;
+  // distancia de edición ≤ 2
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return a.length >= 7 && b.length >= 7 && d[a.length][b.length] <= 2;
+}
+
+/**
+ * Clasifica un producto frente a lo buscado: 'exact' (todas las palabras, completas),
+ * 'similar' (la marca se parece pero no es igual) o null (no corresponde).
+ */
+function matchKind(query, productName) {
+  const words = normTxt(query).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !/^\d/.test(w));
+  if (!words.length) return 'exact';
+  const nameWords = normTxt(productName).split(/[^a-z0-9]+/).filter(Boolean);
+  const has = (w) => nameWords.includes(w) || nameWords.some((n) => n.length > w.length && n.startsWith(w) && w.length >= 6);
+  const hits = words.filter(has);
+  if (hits.length === words.length) return 'exact';
+  const near = words.filter((w) => !has(w) && nameWords.some((n) => similarWord(w, n)));
+  if (hits.length + near.length === words.length && (hits.length || words.length === 1)) return 'similar';
+  return null;
+}
+
 /** Busca productos chilenos. `hints.dosage` ayuda a ordenar. */
 export async function searchChile(query, hints = {}) {
   const q = query.trim();
   if (q.length < 3) return [];
   const dose = hints.dosage ? `&dosis=${encodeURIComponent(hints.dosage)}` : '';
   const data = await (await api(`/productos?q=${encodeURIComponent(q)}${dose}`)).json();
-  let items = (data.items || []).map(mapItem);
+  let items = (data.items || [])
+    .map((it) => ({ ...mapItem(it), kind: matchKind(q, it.name) }))
+    .filter((it) => it.kind)
+    .map((it) => ({ ...it, similar: it.kind === 'similar' }))
+    .sort((a, b) => a.similar - b.similar);
   if (hints.formHint) {
     const f = formId(hints.formHint);
-    items = [...items].sort((a, b) => (formId(b.officialName) === f) - (formId(a.officialName) === f));
+    items = [...items].sort((a, b) => a.similar - b.similar || (formId(b.officialName) === f) - (formId(a.officialName) === f));
   }
   return items;
 }
@@ -187,7 +224,7 @@ export async function getChileInfo(result) {
 
 /** Foto del producto chileno que mejor coincide con el nombre (para "Buscar imagen oficial"). */
 export async function findChilePhoto({ name, dosage }) {
-  const results = await searchChile(name, { dosage });
+  const results = (await searchChile(name, { dosage })).filter((r) => !r.similar);
   const words = norm(name).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !/^\d/.test(w));
   const d = norm(dosage).replace(/\s/g, '');
   const ok = (r) => words.every((w) => norm(r.officialName).includes(w));

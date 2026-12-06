@@ -190,11 +190,17 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
     try {
       const search = origin === 'chile' ? (x) => searchChile(x, hints).catch(() => []) : (x) => searchMedications(x, hints);
       let results = await search(q);
-      // Si la primera palabra no da resultados, prueba con las siguientes leídas del envase.
-      for (const alt of (hints.queries || []).filter((x) => x !== q)) {
+      // Si no hay resultados, prueba con las otras palabras leídas del envase.
+      // Las palabras sueltas que ya forman parte del nombre (ej. "Flora" de "Geabiotics Flora") son menos
+      // específicas: no deben reemplazar al nombre completo.
+      const inName = (x) => q.includes(' ') && q.toLowerCase().split(/\s+/).includes(x.toLowerCase());
+      for (const alt of (hints.queries || []).filter((x) => x !== q && !inName(x))) {
         if (results.length) break;
-        results = await search(alt);
-        if (results.length) setQuery(alt);
+        const more = await search(alt);
+        if (more.length) {
+          results = more;
+          setQuery(alt);
+        }
       }
       // Sin resultados en Chile: probamos la base de España.
       if (!results.length && origin === 'chile') {
@@ -351,6 +357,16 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
         onChoose={choose}
         onRetry={() => (med._userPhoto || med.photo) && identify(med._userPhoto || med.photo)}
         onDismiss={() => setIdent({ state: 'idle' })}
+        onUseRead={() => {
+          const h = ident.hints || {};
+          const formMap = { comprimido: 'tableta', capsula: 'capsula', solucion: 'jarabe', granulado: 'sobre', crema: 'crema', gotas: 'gotas' };
+          patch({
+            name: med.name || h.name || query,
+            ...(h.dosage && !med.dosage ? { dosage: h.dosage } : {}),
+            ...(formMap[h.formHint] ? { form: formMap[h.formHint] } : {}),
+          });
+          setIdent({ state: 'idle' });
+        }}
         hasPhoto={Boolean(med._userPhoto || med.photo)}
       />
 
@@ -519,7 +535,7 @@ function PhotoChooser({ med, set }) {
   );
 }
 
-function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, onDismiss, hasPhoto }) {
+function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, onDismiss, onUseRead, hasPhoto }) {
   if (ident.state === 'idle') return null;
 
   if (ident.state === 'reading' || ident.state === 'searching' || ident.state === 'loading' || ident.state === 'photo') {
@@ -575,7 +591,11 @@ function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, on
         </div>
       ) : (
         <h2 className="section-title">
-          {ident.results?.length ? '¿Cuál es tu medicamento?' : ident.noText ? 'No pudimos leer el nombre en la foto' : `Sin resultados para "${query}"`}
+          {ident.results?.some((r) => !r.similar)
+            ? '¿Cuál es tu medicamento?'
+            : ident.noText
+              ? 'No pudimos leer el nombre en la foto'
+              : `No encontramos "${query}" en las farmacias`}
         </h2>
       )}
 
@@ -599,6 +619,9 @@ function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, on
         </button>
       </form>
 
+      {ident.results?.length > 0 && !ident.results.some((r) => !r.similar) && (
+        <p className="help">Productos con un nombre parecido (no son exactamente tu marca):</p>
+      )}
       {ident.results?.length > 0 && (
         <ul className="result-list">
           {ident.results.slice(0, 8).map((r) => (
@@ -606,7 +629,9 @@ function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, on
               <button className="result" onClick={() => onChoose(r)}>
                 <span className="result-thumb">{r.thumb ? <img src={r.thumb} alt="" loading="lazy" /> : <FormIcon form="otro" size={22} />}</span>
                 <span className="result-body">
-                  <span className="result-name">{r.name}</span>
+                  <span className="result-name">
+                    {r.name} {r.similar && <span className="badge badge-soon">Parecido</span>}
+                  </span>
                   <span className="result-meta">{[r.dosage, r.form && r.form.toLowerCase()].filter(Boolean).join(' · ')}</span>
                   <span className="result-lab">
                     {r.source === 'chile' ? [r.store, r.price && `$${Number(r.price).toLocaleString('es-CL')}`, r.lab].filter(Boolean).join(' · ') : r.lab}
@@ -649,8 +674,20 @@ function IdentifyPanel({ ident, query, setQuery, onSearch, onChoose, onRetry, on
             <RefreshCw size={18} aria-hidden="true" /> Reintentar
           </button>
         )}
-        <button className="btn btn-outline grow" onClick={onDismiss}>Completar a mano</button>
+        <button className="btn btn-outline grow" onClick={ident.hints?.name || query ? onUseRead : onDismiss}>
+          {ident.hints?.name || query ? `Usar "${ident.hints?.name || query}"` : 'Completar a mano'}
+        </button>
       </div>
+      {query.trim().length >= 3 && (
+        <a
+          className="text-btn"
+          href={`https://www.google.com/search?q=${encodeURIComponent(`${query} para qué sirve`)}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <Globe size={16} aria-hidden="true" /> Buscar "{query}" en Google
+        </a>
+      )}
     </section>
   );
 }
