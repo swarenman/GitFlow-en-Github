@@ -13,7 +13,7 @@ import { downloadChilePhoto, findChilePhoto, getChileInfo, hasChileApi, infoFrom
 import { navigate } from '../lib/router.js';
 import { autoComplete } from '../lib/autofill.js';
 import { formatDate, relativeExpiry } from '../lib/dates.js';
-import { defaultUnit, emptyMed, FORMS, INFO_FIELDS, UNITS, unitOf } from '../lib/meds.js';
+import { boxesOf, defaultUnit, emptyMed, FORMS, INFO_FIELDS, UNITS, unitOf } from '../lib/meds.js';
 import { goBack } from '../lib/router.js';
 
 const STEPS = ['Foto y nombre', 'Vencimiento', 'Información'];
@@ -462,10 +462,19 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
 
 function QuantityFields({ med, patch }) {
   const unit = unitOf(med);
-  const setPack = (n) => {
-    // Si "me quedan" estaba vacío o igual al envase anterior, lo mantenemos igual al envase (envase nuevo).
-    const followPack = med.remaining == null || med.remaining === med.packSize;
-    patch({ packSize: n, ...(followPack ? { remaining: n } : {}) });
+  const boxes = boxesOf(med);
+  const full = (pack, b) => (pack == null ? null : pack * b);
+  // Si "me quedan" estaba vacío o igual al total anterior (cajas sin abrir), lo mantenemos igual al nuevo total.
+  const followsTotal = med.remaining == null || med.remaining === full(med.packSize, boxes);
+  const setPack = (n) => patch({ packSize: n, ...(followsTotal ? { remaining: full(n, boxes) } : {}) });
+  const setBoxes = (b) => {
+    const nb = Math.max(1, b || 1);
+    let remaining = med.remaining;
+    if (med.packSize != null) {
+      if (followsTotal) remaining = full(med.packSize, nb);
+      else remaining = Math.max(0, (med.remaining || 0) + (nb - boxes) * med.packSize); // suma/resta una caja completa
+    }
+    patch({ boxes: nb, remaining });
   };
   const sizes = (med._packSizes || []).filter((x) => x.n !== med.packSize);
   return (
@@ -477,7 +486,11 @@ function QuantityFields({ med, patch }) {
           <NumberStepper id="f-pack" label="Cantidad que trae el envase nuevo" value={med.packSize} onChange={setPack} />
         </div>
         <div className="field">
-          <label htmlFor="f-left">Me quedan</label>
+          <label htmlFor="f-boxes">Cajas que tengo</label>
+          <NumberStepper id="f-boxes" label="Cajas que tengo" value={boxes} min={1} max={50} onChange={setBoxes} />
+        </div>
+        <div className="field">
+          <label htmlFor="f-left">{boxes > 1 ? 'Me quedan en total' : 'Me quedan'}</label>
           <NumberStepper id="f-left" label="Cantidad que me queda" value={med.remaining} onChange={(n) => patch({ remaining: n })} />
         </div>
       </div>
@@ -501,6 +514,11 @@ function QuantityFields({ med, patch }) {
           ))}
         </select>
       </div>
+      {boxes > 1 && med.packSize != null && (
+        <p className="help">
+          {boxes} cajas de {med.packSize} = {boxes * med.packSize} {unit}. Si vencen en fechas distintas, anota la más próxima.
+        </p>
+      )}
       <p className="help">Desde la ficha del medicamento podrás descontar cada toma con un toque.</p>
     </section>
   );

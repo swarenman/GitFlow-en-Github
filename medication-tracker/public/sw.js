@@ -1,5 +1,5 @@
 /* Service worker: permite abrir la app sin conexión (los datos ya viven en el teléfono). */
-const CACHE = 'botiquin-v10';
+const CACHE = 'botiquin-v11';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest', './icon.svg'])));

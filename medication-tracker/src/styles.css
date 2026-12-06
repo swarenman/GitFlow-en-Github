@@ -1969,3 +1969,8 @@ button.list-row:hover {
 .confirm-box p {
   margin: 0;
 }
+.stock-detail {
+  margin: -4px 0 0;
+  color: var(--text-2);
+  font-size: 0.9rem;
+}

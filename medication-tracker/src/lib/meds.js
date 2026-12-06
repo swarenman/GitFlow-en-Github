@@ -40,6 +40,7 @@ export function emptyMed() {
     prospectoUrl: '',
     source: null,
     packSize: null,
+    boxes: 1,
     remaining: null,
     unit: '',
   };
@@ -105,20 +106,57 @@ export const unitOf = (med) => med.unit || defaultUnit(med.form);
 
 const hasNum = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v));
 
+/** Número de cajas que tengo (las antiguas sin dato cuentan como 1). */
+export function boxesOf(med) {
+  const b = Number(med.boxes);
+  const own = Number.isFinite(b) && b >= 1 ? Math.floor(b) : 1;
+  // Si me quedan más unidades de las que caben, hay más cajas de las anotadas.
+  if (hasNum(med.packSize) && Number(med.packSize) > 0 && hasNum(med.remaining)) {
+    return Math.max(own, Math.ceil(Number(med.remaining) / Number(med.packSize)));
+  }
+  return own;
+}
+
+/** Total que traen todas las cajas juntas (o null si no sé cuánto trae una). */
+export function capacityOf(med) {
+  return hasNum(med.packSize) ? Number(med.packSize) * boxesOf(med) : null;
+}
+
+/** Desglose de lo que queda: { closed: cajas sin abrir, open: unidades en la caja abierta } */
+export function boxBreakdown(med) {
+  if (!hasNum(med.packSize) || !hasNum(med.remaining) || Number(med.packSize) <= 0) return null;
+  const pack = Number(med.packSize);
+  const r = Math.max(0, Number(med.remaining));
+  const closed = Math.floor(r / pack);
+  const open = r % pack;
+  return { closed, open, pack };
+}
+
+export function boxText(med) {
+  const b = boxBreakdown(med);
+  if (!b || boxesOf(med) < 2 || b.closed + (b.open ? 1 : 0) === 0) return '';
+  const cl = b.closed ? `${b.closed} ${b.closed === 1 ? 'caja cerrada' : 'cajas cerradas'}` : '';
+  const op = b.open ? `${b.open} en la caja abierta` : '';
+  return [cl, op].filter(Boolean).join(' + ');
+}
+
 /** none | empty | low | ok */
 export function stockStatus(med) {
   if (!hasNum(med.remaining)) return 'none';
   const r = Number(med.remaining);
   if (r <= 0) return 'empty';
   const pack = hasNum(med.packSize) ? Number(med.packSize) : 0;
+  if (pack && r > pack) return 'ok';
   if (pack ? r <= Math.max(2, Math.ceil(pack * 0.2)) : r <= 3) return 'low';
   return 'ok';
 }
 
 export function stockText(med, { short = false } = {}) {
-  if (!hasNum(med.remaining)) return hasNum(med.packSize) ? `Envase de ${med.packSize}${short ? '' : ` ${unitOf(med)}`}` : '';
+  const n = boxesOf(med);
+  const boxes = n > 1 ? ` (${n} cajas)` : '';
+  if (!hasNum(med.remaining)) return hasNum(med.packSize) ? `Envase de ${med.packSize}${short ? '' : ` ${unitOf(med)}`}${boxes}` : '';
   const r = Number(med.remaining);
   if (r <= 0) return 'Se acabó';
-  const of = hasNum(med.packSize) ? ` de ${med.packSize}` : '';
+  const of = hasNum(med.packSize) ? ` de ${capacityOf(med)}` : '';
   return short && of ? `Quedan ${r}${of}` : `Quedan ${r}${of} ${unitOf(med)}`;
 }

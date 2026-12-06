@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import {
-  ArrowLeft, Loader2, Sparkles, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical, Minus, Plus, PackageOpen, Boxes,
+  ArrowLeft, Loader2, Sparkles, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical, Minus, Plus, PackagePlus, Boxes,
 } from 'lucide-react';
 import { Accordion, ExpiryBadge, FormIcon, Sheet, usePhotoURL } from '../components/ui.jsx';
 import { formatDate } from '../lib/dates.js';
-import { formLabel, stockStatus, stockText, unitOf } from '../lib/meds.js';
+import { boxesOf, boxText, capacityOf, formLabel, stockStatus, stockText, unitOf } from '../lib/meds.js';
 import { goBack, navigate } from '../lib/router.js';
 import { autoComplete } from '../lib/autofill.js';
 import { INFO_KEYS } from '../lib/chile.js';
@@ -228,8 +228,17 @@ function StockCard({ med, onUpdate }) {
     );
   }
   const remaining = status === 'none' ? null : Number(med.remaining);
-  const pct = hasPack && remaining !== null ? Math.max(0, Math.min(100, (remaining / Number(med.packSize)) * 100)) : null;
-  const change = (n) => onUpdate({ ...med, remaining: Math.max(0, n) });
+  const boxes = boxesOf(med);
+  const capacity = capacityOf(med);
+  const pct = hasPack && remaining !== null ? Math.max(0, Math.min(100, (remaining / capacity) * 100)) : null;
+  // Las cajas se recalculan con lo que queda: al terminar una caja, deja de contarse.
+  const change = (n) => {
+    const r = Math.max(0, n);
+    const pack = Number(med.packSize);
+    const nb = hasPack && pack > 0 ? Math.max(1, Math.ceil(r / pack)) : med.boxes;
+    onUpdate({ ...med, remaining: r, boxes: nb });
+  };
+  const detail = boxText(med);
   return (
     <section className={`card stock-card stock-${status}`} aria-label="Cantidad">
       <div className="stock-head">
@@ -241,10 +250,12 @@ function StockCard({ med, onUpdate }) {
       <p className="stock-count" aria-live="polite">
         <strong>{remaining ?? '—'}</strong>
         <span>
-          {hasPack ? ` de ${med.packSize} ` : ' '}
+          {hasPack ? ` de ${capacity} ` : ' '}
           {unitOf(med)}
+          {boxes > 1 ? ` · ${boxes} cajas` : ''}
         </span>
       </p>
+      {detail && <p className="stock-detail">{detail}</p>}
       {pct !== null && (
         <div className="stock-bar" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
           <div style={{ width: `${pct}%` }} />
@@ -258,8 +269,8 @@ function StockCard({ med, onUpdate }) {
           <Plus size={18} aria-hidden="true" /> 1
         </button>
         {hasPack && (
-          <button className="btn btn-outline" onClick={() => change(Number(med.packSize))} disabled={remaining === Number(med.packSize)}>
-            <PackageOpen size={18} aria-hidden="true" /> Envase nuevo
+          <button className="btn btn-outline" onClick={() => change((remaining ?? 0) + Number(med.packSize))}>
+            <PackagePlus size={18} aria-hidden="true" /> Compré otra caja
           </button>
         )}
       </div>
