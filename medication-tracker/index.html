@@ -14,7 +14,13 @@
     <title>Mi Botiquín</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Se ve mientras carga la app (React lo reemplaza al arrancar). -->
+      <div style="min-height: 100vh; display: grid; place-content: center; gap: 12px; justify-items: center; font-family: system-ui, sans-serif; color: #00796b">
+        <img src="./icon-192.png" width="72" height="72" alt="" style="border-radius: 18px" />
+        <span style="font-size: 15px">Abriendo Mi Botiquín…</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
