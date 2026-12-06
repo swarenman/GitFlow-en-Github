@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Camera, Check, ImagePlus, Loader2, ScanText, Trash2, CalendarCheck, Sparkles, Search,
   BadgeCheck, CircleAlert, RefreshCw, ExternalLink, Globe,
@@ -9,7 +9,7 @@ import { compressImage } from '../lib/image.js';
 import { readPackageText } from '../lib/ocr.js';
 import { analyzePackageText } from '../lib/identify.js';
 import { downloadPhoto, findOfficialPhoto, getMedicationInfo, searchMedications } from '../lib/cima.js';
-import { downloadChilePhoto, findChilePhoto, getChileInfo, hasChileApi, searchChile } from '../lib/chile.js';
+import { downloadChilePhoto, findChilePhoto, getChileInfo, hasChileApi, infoFromActive, INFO_KEYS, searchChile } from '../lib/chile.js';
 import { navigate } from '../lib/router.js';
 import { formatDate, relativeExpiry } from '../lib/dates.js';
 import { defaultUnit, emptyMed, FORMS, INFO_FIELDS, UNITS, unitOf } from '../lib/meds.js';
@@ -133,7 +133,7 @@ export default function FormScreen({ initial, prefill, onSave }) {
           <StepPhoto med={med} set={set} patch={patch} nameError={nameError} ident={ident} setIdent={setIdent} editing={editing} photoSearch={photoSearch} setPhotoSearch={setPhotoSearch} fetchOfficialPhoto={fetchOfficialPhoto} />
         )}
         {step === 1 && <StepExpiry med={med} set={set} />}
-        {step === 2 && <StepInfo med={med} set={set} />}
+        {step === 2 && <StepInfo med={med} set={set} patch={patch} />}
       </div>
 
       <div className="bottom-actions">
@@ -400,6 +400,7 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
             <input id="f-dose" value={med.dosage} onChange={(e) => set('dosage', e.target.value)} placeholder="500 mg" />
           </Field>
         </div>
+        <ActiveFill med={med} patch={patch} />
         <fieldset className="field">
           <legend>Presentación</legend>
           <div className="chips wrap">
@@ -845,9 +846,60 @@ function StepExpiry({ med, set }) {
 
 /* ---------------- Paso 3: información ---------------- */
 
-function StepInfo({ med, set }) {
+/** Completa los campos de información vacíos a partir del principio activo escrito. */
+function ActiveFill({ med, patch, always = false }) {
+  const [state, setState] = useState({ step: 'idle' });
+  const active = (med.activeIngredient || '').trim();
+  const empty = INFO_KEYS.filter((k) => !(med[k] || '').trim());
+  useEffect(() => setState({ step: 'idle' }), [active]);
+  if (active.length < 4 || (!empty.length && state.step === 'idle') || (!always && state.step === 'idle' && empty.length < 2)) return null;
+
+  const run = async () => {
+    setState({ step: 'loading' });
+    try {
+      const found = await infoFromActive({ active, dosage: med.dosage, name: med.name.trim() });
+      const fill = Object.fromEntries(Object.entries(found).filter(([k, v]) => v && empty.includes(k)));
+      const n = Object.keys(fill).length;
+      if (n) patch(fill);
+      setState({ step: n ? 'done' : 'none', n });
+    } catch (e) {
+      setState({ step: 'error', error: e.message });
+    }
+  };
+
+  if (state.step === 'loading') {
+    return (
+      <p className="photo-status" role="status">
+        <Loader2 className="spin" size={16} aria-hidden="true" /> Buscando información de {active}…
+      </p>
+    );
+  }
+  if (state.step === 'done') {
+    return (
+      <p className="photo-status ok" role="status">
+        <BadgeCheck size={16} aria-hidden="true" /> Completamos {state.n} {state.n === 1 ? 'campo' : 'campos'} con información de {active}. Revísalos en el paso Información.
+      </p>
+    );
+  }
+  if (state.step === 'none' || state.step === 'error') {
+    return (
+      <p className="photo-status warn" role="status">
+        <CircleAlert size={16} aria-hidden="true" />{' '}
+        {state.step === 'error' ? state.error : `No encontramos información de "${active}". Revisa cómo está escrito.`}
+      </p>
+    );
+  }
+  return (
+    <button type="button" className="btn btn-outline" onClick={run}>
+      <Sparkles size={18} aria-hidden="true" /> Completar información con {active}
+    </button>
+  );
+}
+
+function StepInfo({ med, set, patch }) {
   return (
     <section className="field-group">
+      <ActiveFill med={med} patch={patch} always />
       {med.source && (
         <div className="source-note">
           <BadgeCheck size={18} aria-hidden="true" />

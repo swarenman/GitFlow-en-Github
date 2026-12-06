@@ -180,6 +180,16 @@ export async function downloadChilePhoto(url) {
 
 const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
+/** Los textos de CIMA nombran el producto español ("Etoricoxib cinfa"): se cambia por el nombre propio. */
+function renameCima(c, name) {
+  if (!c?.name || !name) return c;
+  const brand = c.name.trim();
+  const re = new RegExp(brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  const out = { ...c };
+  for (const k of ['uses', 'posology', 'contraindications', 'sideEffects', 'description']) if (out[k]) out[k] = out[k].replace(re, name);
+  return out;
+}
+
 /** Completa con CIMA (por principio activo) lo que la farmacia no trae. */
 async function fromCima(active, dosage) {
   const first = norm(active).split(/[^a-z]+/).find((w) => w.length > 3);
@@ -253,7 +263,7 @@ export async function getChileInfo(result, { activeHint = '' } = {}) {
   let cimaUsed = false;
   if (active) {
     try {
-      const c = await fromCima(active, dosage);
+      const c = renameCima(await fromCima(active, dosage), info.name);
       if (c) {
         for (const k of ['uses', 'posology', 'contraindications', 'sideEffects', 'description', 'category']) {
           if (!info[k] && c[k]) {
@@ -272,6 +282,43 @@ export async function getChileInfo(result, { activeHint = '' } = {}) {
   }
   if (cimaUsed) info.source.name += ' · info del principio activo: CIMA';
   return info;
+}
+
+export const INFO_KEYS = ['description', 'category', 'uses', 'posology', 'contraindications', 'sideEffects'];
+
+/**
+ * Información de uso a partir del principio activo escrito por el usuario (sin cambiar nombre ni foto).
+ * Fuentes: producto equivalente de Dr. Simi (Chile, si hay servidor) y CIMA. Devuelve solo lo encontrado.
+ */
+export async function infoFromActive({ active, dosage = '', name = '' }) {
+  const out = {};
+  const a = (active || '').trim();
+  if (a.length < 4) return out;
+  const first = a.split(/\s*[+/,]\s*/)[0];
+  if (hasChileApi()) {
+    try {
+      const eq = (await searchChile(first, { dosage })).find(
+        (r) => r.raw.source === 'drsimi' && norm(r.raw.active).includes(norm(first)) && (r.raw.uses || r.raw.posology)
+      );
+      if (eq) {
+        if (eq.raw.uses) out.uses = eq.raw.uses;
+        if (eq.raw.posology) out.posology = eq.raw.posology;
+        if (eq.raw.precautions) out.contraindications = eq.raw.precautions;
+      }
+    } catch {
+      /* opcional */
+    }
+  }
+  try {
+    const c = renameCima(await fromCima(first, dosage), name || a);
+    if (c) for (const k of INFO_KEYS) if (!out[k] && c[k]) out[k] = c[k];
+  } catch (e) {
+    if (!Object.keys(out).length) throw e;
+  }
+  if (out.description && name) {
+    out.description = out.description.replace(/^[^.]*?contiene (el|los) principios? activos?\s+/i, `${name} contiene el principio activo `);
+  }
+  return out;
 }
 
 /** Foto del producto chileno que mejor coincide con el nombre (para "Buscar imagen oficial"). */
