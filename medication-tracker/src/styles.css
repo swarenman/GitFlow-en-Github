@@ -1959,3 +1959,13 @@ button.list-row:hover {
 .auto-done {
   margin: 0 0 12px;
 }
+.confirm-box {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--soon-bg);
+}
+.confirm-box p {
+  margin: 0;
+}

@@ -79,7 +79,14 @@ export default function FormScreen({ initial, prefill, onSave }) {
     try {
       const { update, active } = await autoComplete(m, hints);
       // Solo se aplican a campos que siguen vacíos (el usuario pudo escribir mientras tanto).
-      patch((p) => Object.fromEntries(Object.entries(update).filter(([k]) => !(p[k] || '').trim())));
+      patch((p) => {
+        const apply = Object.fromEntries(Object.entries(update).filter(([k]) => !(p[k] || '').trim()));
+        const keys = Object.keys(apply).filter((k) => INFO_KEYS.includes(k));
+        return {
+          ...apply,
+          ...(active ? { _autoActive: active, _autoFields: [...new Set([...(p._autoFields || []), ...keys])] } : {}),
+        };
+      });
       const n = Object.keys(update).length;
       setAuto({ state: n ? 'done' : 'none', active, detected: Boolean(update.activeIngredient), n });
     } catch {
@@ -279,6 +286,8 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
     for (const k of AUTO_FIELDS) if (fields[k]) update[k] = fields[k];
     if (!update.dosage && ident.hints?.dosage) update.dosage = ident.hints.dosage;
     update._packSizes = packSizes;
+    update._autoActive = update.activeIngredient || '';
+    update._autoFields = INFO_KEYS.filter((k) => update[k]);
     if (packSizes.length === 1 && !med.packSize) {
       update.packSize = packSizes[0].n;
       if (med.remaining == null) update.remaining = packSizes[0].n;
@@ -315,6 +324,8 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
       if (!update.dosage && ident.hints?.dosage) update.dosage = ident.hints.dosage;
       const sizes = info.packSizes || [];
       update._packSizes = sizes;
+      update._autoActive = update.activeIngredient || '';
+      update._autoFields = INFO_KEYS.filter((k) => update[k]);
       // Si solo existe un tamaño de envase y aún no hay cantidad, lo usamos.
       if (sizes.length === 1 && !med.packSize) {
         update.packSize = sizes[0].n;
@@ -423,7 +434,8 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
             <input id="f-dose" value={med.dosage} onChange={(e) => set('dosage', e.target.value)} placeholder="500 mg" />
           </Field>
         </div>
-        <AutoStatus auto={auto} />
+        <ActiveHelp med={med} auto={auto} />
+        <AutoStatus auto={auto} med={med} />
         {auto.state !== 'loading' && <ActiveFill med={med} patch={patch} />}
         <fieldset className="field">
           <legend>Presentación</legend>
@@ -871,20 +883,57 @@ function StepExpiry({ med, set }) {
 /* ---------------- Paso 3: información ---------------- */
 
 /** Completa los campos de información vacíos a partir del principio activo escrito. */
+const normA = (x) => (x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+/** Aviso bajo "Principio activo": de dónde salió y que se puede corregir a mano. */
+function ActiveHelp({ med, auto }) {
+  const active = (med.activeIngredient || '').trim();
+  if (auto.state === 'loading') return null;
+  if (!active && (auto.state === 'none' || auto.state === 'done')) {
+    return (
+      <p className="help">
+        No pudimos detectar el principio activo. Si lo conoces, escríbelo (suele estar bajo el nombre, en la caja) y
+        completaremos la información.
+      </p>
+    );
+  }
+  if (active && med._autoActive && normA(active) === normA(med._autoActive)) {
+    return <p className="help">Detectado automáticamente. Si no es correcto, cámbialo aquí.</p>;
+  }
+  return null;
+}
+
+/**
+ * Plan B manual: con el principio activo escrito o corregido por el usuario
+ * - completa los campos vacíos,
+ * - si se corrigió el detectado, actualiza lo que se había completado automáticamente,
+ * - o, si ya hay información, permite reemplazarla (con confirmación).
+ */
 function ActiveFill({ med, patch, always = false }) {
   const [state, setState] = useState({ step: 'idle' });
   const active = (med.activeIngredient || '').trim();
   const empty = INFO_KEYS.filter((k) => !(med[k] || '').trim());
+  const corrected = Boolean(med._autoActive) && normA(active) !== normA(med._autoActive);
+  const autoKeys = corrected ? (med._autoFields || []).filter((k) => (med[k] || '').trim()) : [];
   useEffect(() => setState({ step: 'idle' }), [active]);
-  if (active.length < 4 || (!empty.length && state.step === 'idle') || (!always && state.step === 'idle' && empty.length < 2)) return null;
+  if (active.length < 4) return null;
 
-  const run = async () => {
+  const mode = corrected && autoKeys.length ? 'update' : empty.length >= (always ? 1 : 2) ? 'fill' : always ? 'replace' : null;
+  if (!mode && state.step === 'idle') return null;
+
+  const run = async (targets) => {
     setState({ step: 'loading' });
     try {
       const found = await infoFromActive({ active, dosage: med.dosage, name: med.name.trim() });
-      const fill = Object.fromEntries(Object.entries(found).filter(([k, v]) => v && empty.includes(k)));
+      const fill = Object.fromEntries(Object.entries(found).filter(([k, v]) => v && targets.includes(k)));
       const n = Object.keys(fill).length;
-      if (n) patch(fill);
+      if (n) {
+        patch((p) => ({
+          ...fill,
+          _autoActive: active,
+          _autoFields: [...new Set([...(p._autoFields || []), ...Object.keys(fill)])],
+        }));
+      }
       setState({ step: n ? 'done' : 'none', n });
     } catch (e) {
       setState({ step: 'error', error: e.message });
@@ -901,7 +950,8 @@ function ActiveFill({ med, patch, always = false }) {
   if (state.step === 'done') {
     return (
       <p className="photo-status ok" role="status">
-        <BadgeCheck size={16} aria-hidden="true" /> Completamos {state.n} {state.n === 1 ? 'campo' : 'campos'} con información de {active}. Revísalos en el paso Información.
+        <BadgeCheck size={16} aria-hidden="true" /> Actualizamos {state.n} {state.n === 1 ? 'campo' : 'campos'} con información de {active}.
+        {always ? '' : ' Revísalos en el paso Información.'}
       </p>
     );
   }
@@ -909,18 +959,43 @@ function ActiveFill({ med, patch, always = false }) {
     return (
       <p className="photo-status warn" role="status">
         <CircleAlert size={16} aria-hidden="true" />{' '}
-        {state.step === 'error' ? state.error : `No encontramos información de "${active}". Revisa cómo está escrito.`}
+        {state.step === 'error' ? state.error : `No encontramos información de "${active}". Revisa cómo está escrito o completa los campos a mano.`}
       </p>
     );
   }
+  if (state.step === 'confirm') {
+    return (
+      <div className="confirm-box" role="alert">
+        <p>Se reemplazará la información actual (para qué sirve, dosis, contraindicaciones…) por la de {active}. Tus notas no cambian.</p>
+        <div className="row">
+          <button type="button" className="btn btn-outline grow" onClick={() => setState({ step: 'idle' })}>Cancelar</button>
+          <button type="button" className="btn btn-primary grow" onClick={() => run(INFO_KEYS)}>Reemplazar</button>
+        </div>
+      </div>
+    );
+  }
+  if (mode === 'update') {
+    return (
+      <button type="button" className="btn btn-primary" onClick={() => run([...new Set([...autoKeys, ...empty])])}>
+        <RefreshCw size={18} aria-hidden="true" /> Actualizar la información con {active}
+      </button>
+    );
+  }
+  if (mode === 'fill') {
+    return (
+      <button type="button" className="btn btn-outline" onClick={() => run(empty)}>
+        <Sparkles size={18} aria-hidden="true" /> Completar información con {active}
+      </button>
+    );
+  }
   return (
-    <button type="button" className="btn btn-outline" onClick={run}>
-      <Sparkles size={18} aria-hidden="true" /> Completar información con {active}
+    <button type="button" className="text-btn" onClick={() => setState({ step: 'confirm' })}>
+      <RefreshCw size={16} aria-hidden="true" /> ¿La información no corresponde? Reemplazarla con la de {active}
     </button>
   );
 }
 
-function AutoStatus({ auto }) {
+function AutoStatus({ auto, med }) {
   if (auto.state === 'loading') {
     return (
       <p className="photo-status" role="status">
@@ -928,6 +1003,8 @@ function AutoStatus({ auto }) {
       </p>
     );
   }
+  // Si el usuario cambió el principio activo detectado, este aviso ya no aplica.
+  if (auto.state === 'done' && auto.detected && med && normA(med.activeIngredient) !== normA(auto.active)) return null;
   if (auto.state === 'done') {
     return (
       <p className="photo-status ok" role="status">
@@ -943,8 +1020,18 @@ function AutoStatus({ auto }) {
 function StepInfo({ med, set, patch, auto }) {
   return (
     <section className="field-group">
-      <AutoStatus auto={auto} />
-      {auto.state !== 'loading' && <ActiveFill med={med} patch={patch} always />}
+      <AutoStatus auto={auto} med={med} />
+      {auto.state !== 'loading' && (
+        <>
+          {!(med.activeIngredient || '').trim() && (
+            <p className="help">
+              Sin principio activo no podemos completar la información automáticamente. Escríbelo en el paso 1 o completa
+              los campos a mano.
+            </p>
+          )}
+          <ActiveFill med={med} patch={patch} always />
+        </>
+      )}
       {med.source && (
         <div className="source-note">
           <BadgeCheck size={18} aria-hidden="true" />
