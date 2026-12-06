@@ -251,9 +251,13 @@ function BuyAgain({ med }) {
         <>
           <p className="help">Busca “{query}” en:</p>
           <PharmacyLinks query={query} />
-          {hasApi && (
+          {hasApi ? (
             <button type="button" className="btn btn-tonal" onClick={() => setPrices(true)}>
               <ShoppingCart size={18} aria-hidden="true" /> Ver precios aquí
+            </button>
+          ) : (
+            <button type="button" className="text-btn" onClick={() => navigate('settings')}>
+              Ver precios aquí mismo: configurar el servidor de precios en Ajustes
             </button>
           )}
         </>
