@@ -1,4 +1,5 @@
 import { findExpiryDates } from './dates.js';
+import { detectActive } from './prescription.js';
 
 /* Palabras habituales en envases que no son el nombre del medicamento. */
 const STOP = new Set(
@@ -71,6 +72,7 @@ export function analyzePackageText({ text, words }) {
     packUnit,
     formHint,
     name,
+    active: detectActive(text),
     queries,
     words: [...seen],
     dosage,

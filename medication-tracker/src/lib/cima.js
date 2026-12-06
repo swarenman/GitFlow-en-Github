@@ -170,12 +170,16 @@ function extractPosology(blocks) {
   return clip(prefix + parts.join('\n'), 550);
 }
 
+const FREQ_LABEL = /^(muy )?(frecuentes|poco frecuentes|raros|muy raros|frecuencia no conocida)\b/i;
+
 function extractSideEffects(blocks) {
   const freq = blocks.filter(
     (b) =>
       /(^|\s)(muy )?frecuentes/i.test(b.text) &&
       !/poco frecuentes|raros|no conocida/i.test(b.text.slice(0, 40)) &&
-      !/significado de los t[eé]rminos|frecuencia de (los )?efectos adversos se (define|clasifica)|se definen? como/i.test(b.text)
+      !/significado de los t[eé]rminos|frecuencia de (los )?efectos adversos se (define|clasifica)|se definen? como|se clasifican|seg[uú]n su frecuencia|siguiente clasificaci/i.test(b.text) &&
+      // Excluye la tabla de definiciones ("Frecuentes (pueden afectar…)" seguida de otra categoría).
+      !(/\(pueden? afectar/i.test(b.text) && FREQ_LABEL.test(blocks[blocks.indexOf(b) + 1]?.text || ''))
   );
   if (freq.length) {
     const picked = freq.filter((b, i) => !freq.slice(0, i).some((prev) => prev.text.includes(b.text)));
@@ -187,9 +191,11 @@ function extractSideEffects(blocks) {
         // Si es solo un título ("Frecuentes (...)"), toma la línea o lista siguiente.
         if (text.length < 120) {
           const items = [];
-          for (let k = idx + 1; k < blocks.length && items.length < 8 && blocks[k].type === 'li'; k++) items.push(blocks[k].text);
+          for (let k = idx + 1; k < blocks.length && items.length < 8; k++) {
+            if (blocks[k].type === 'h' || FREQ_LABEL.test(blocks[k].text)) break;
+            items.push(blocks[k].text);
+          }
           if (items.length) text += ' ' + items.join('; ');
-          else if (blocks[idx + 1] && blocks[idx + 1].type === 'p') text += ' ' + blocks[idx + 1].text;
         }
         text = text
           .replace(/\(pueden? afectar [^)]*\)\s*:?/i, ' ')
@@ -199,7 +205,8 @@ function extractSideEffects(blocks) {
       })
       .join('\n');
   }
-  return clip(blocks.filter((b) => b.type !== 'h' && !BOILERPLATE.test(b.text)).slice(0, 3).map((b) => b.text).join('\n'), 420);
+  const CLASSIF = /se clasifican|seg[uú]n su frecuencia|siguiente clasificaci|se define seg[uú]n/i;
+  return clip(blocks.filter((b) => b.type !== 'h' && !BOILERPLATE.test(b.text) && !CLASSIF.test(b.text)).slice(0, 3).map((b) => b.text).join('\n'), 420);
 }
 
 async function getSection(nregistro, seccion) {

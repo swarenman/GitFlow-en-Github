@@ -253,7 +253,7 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
   };
 
   const chooseChile = async (result) => {
-    const info = await getChileInfo(result);
+    const info = await getChileInfo(result, { activeHint: ident.hints?.active });
     const { imageUrl, requiresPrescription, packSizes, ...fields } = info;
     const update = {};
     for (const k of AUTO_FIELDS) if (fields[k]) update[k] = fields[k];

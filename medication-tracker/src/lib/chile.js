@@ -6,6 +6,7 @@
 import { getPriceApi } from './prices.js';
 import { getMedicationInfo, searchMedications } from './cima.js';
 import { defaultUnit } from './meds.js';
+import { detectActive } from './prescription.js';
 
 const STORES = { ahumada: 'Ahumada', drsimi: 'Dr. Simi' };
 
@@ -68,11 +69,56 @@ function mapItem(it) {
     name: chileName(it.name),
     dosage: it.dosage || '',
     form: it.form || '',
-    lab: it.lab && it.lab.toLowerCase() !== 'chile' ? titleCase(it.lab) : '',
+    lab: labName(it.lab),
     thumb: it.image,
     price: it.price,
     raw: it,
   };
+}
+
+/** En Ahumada, "Chile" en el campo laboratorio es Laboratorio Chile. */
+function labName(lab) {
+  if (!lab) return '';
+  return /^chile$/i.test(lab.trim()) ? 'Laboratorio Chile' : titleCase(lab);
+}
+
+/**
+ * Algunas fichas de Ahumada traen un texto con secciones ("Beneficios clave", "Modo de uso",
+ * "Preguntas frecuentes"…). Se separa en para qué sirve, cómo tomarlo, contraindicaciones y efectos.
+ */
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+function parseInfo(text) {
+  const t = (text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return {};
+  const MARKS = ['Beneficios clave', 'Ingredientes clave', 'Modo de uso', 'Preguntas frecuentes', 'Advertencias', 'Precauciones'];
+  const pos = MARKS.map((m) => ({ m, i: t.indexOf(m) })).filter((x) => x.i >= 0).sort((a, b) => a.i - b.i);
+  const section = (m) => {
+    const k = pos.findIndex((x) => x.m === m);
+    if (k < 0) return '';
+    const end = pos[k + 1] ? pos[k + 1].i : t.length;
+    return t.slice(pos[k].i + m.length, end).trim();
+  };
+  const intro = (pos.length ? t.slice(0, pos[0].i) : t).trim();
+  const faq = section('Preguntas frecuentes');
+  const sentences = (s) => s.split(/(?<=[.!?])\s+/);
+  const contra = sentences(faq).filter((x) => /contraindicad|no (debe|usar|administrar)/i.test(x)).join(' ');
+  const side = (faq.match(/efectos secundarios[^?]*\?\s*([^?]+?)(?=\s*¿|$)/i) || [])[1] || '';
+  return {
+    uses: intro,
+    posology: section('Modo de uso').replace(/\s*(?=Consultar|Tomar|Administrar|No exceder)/g, '\n').trim(),
+    contraindications: cap(contra.replace(/^No,\s*/i, '').trim()),
+    // El texto puede venir cortado: solo se usa si es una respuesta completa.
+    sideEffects: side.trim().length >= 40 ? cap(side.trim()) : '',
+  };
+}
+
+/** Principio activo dentro de un texto descriptivo: "contiene como principio activo el Etoricoxib". */
+function activeFromText(text) {
+  const known = detectActive(text);
+  if (known) return known;
+  const m = (text || '').match(/principio activo (?:el |la |es )?([A-Za-zÁÉÍÓÚÑáéíóúñ]{5,}(?: [a-záéíóúñ]{5,})?)/);
+  return m ? m[1] : '';
 }
 
 const normTxt = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -144,7 +190,7 @@ async function fromCima(active, dosage) {
 }
 
 /** Datos completos del producto elegido. */
-export async function getChileInfo(result) {
+export async function getChileInfo(result, { activeHint = '' } = {}) {
   const raw = result.raw || {};
   let detail = {};
   if (raw.source === 'ahumada') {
@@ -154,7 +200,9 @@ export async function getChileInfo(result) {
       detail = {};
     }
   }
-  const activeRaw = detail.active || raw.active || '';
+  // Principio activo: ficha → texto de la ficha → nombre del producto → lo leído en la caja.
+  const activeRaw = detail.active || raw.active || activeFromText(detail.info) || detectActive(result.officialName) || activeHint || '';
+  const parsed = parseInfo(detail.info);
   const active = titleCase(activeRaw).replace(/\s*\/\s*/g, ' + ');
   const dosage = result.dosage || (detail.dosage || '').toLowerCase();
   const form = formId(detail.form || raw.form || result.officialName) || 'otro';
@@ -166,10 +214,10 @@ export async function getChileInfo(result) {
     activeIngredient: active,
     dosage,
     form,
-    uses: raw.uses || detail.info || '',
-    posology: raw.posology || '',
-    contraindications: raw.precautions || '',
-    sideEffects: '',
+    uses: raw.uses || parsed.uses || '',
+    posology: raw.posology || parsed.posology || '',
+    contraindications: raw.precautions || parsed.contraindications || '',
+    sideEffects: parsed.sideEffects || '',
     description: '',
     category: '',
     prospectoUrl: '',
@@ -180,7 +228,7 @@ export async function getChileInfo(result) {
       name: `${result.store} (Chile)`,
       id: detail.registro || raw.registro || '',
       registro: detail.registro || raw.registro || '',
-      lab: titleCase(detail.lab && !/^chile$/i.test(detail.lab) ? detail.lab : raw.lab && !/^chile$/i.test(raw.lab) ? raw.lab : ''),
+      lab: labName(detail.lab || raw.lab),
       url: raw.url,
     },
   };
@@ -217,6 +265,10 @@ export async function getChileInfo(result) {
     } catch {
       /* opcional */
     }
+  }
+  // La descripción de CIMA nombra el producto español ("Etoricoxib cinfa contiene…"): se usa el nombre chileno.
+  if (info.description && active) {
+    info.description = info.description.replace(/^[^.]*?contiene (el|los) principios? activos?\s+/i, `${info.name} contiene el principio activo `);
   }
   if (cimaUsed) info.source.name += ' · info del principio activo: CIMA';
   return info;

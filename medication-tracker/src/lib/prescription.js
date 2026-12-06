@@ -51,6 +51,11 @@ function findActive(normLine) {
   return '';
 }
 
+/** Principio activo conocido mencionado en un texto (caja, ficha), o ''. */
+export function detectActive(text) {
+  return findActive(normalize(text || ''));
+}
+
 /** Limpia el nombre: quita viñetas, números de ítem, "Rp:" y lo que viene tras la dosis. */
 function cleanName(raw) {
   let s = raw
