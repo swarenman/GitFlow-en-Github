@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  ArrowLeft, Loader2, Sparkles, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical, Minus, Plus, PackagePlus, Boxes,
+  ArrowLeft, Loader2, Sparkles, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical, Minus, Plus, PackagePlus, Boxes, ShoppingCart,
 } from 'lucide-react';
 import { Accordion, ExpiryBadge, FormIcon, Sheet, usePhotoURL } from '../components/ui.jsx';
 import { formatDate } from '../lib/dates.js';
@@ -8,6 +8,8 @@ import { boxesOf, boxText, capacityOf, formLabel, stockStatus, stockText, unitOf
 import { goBack, navigate } from '../lib/router.js';
 import { autoComplete } from '../lib/autofill.js';
 import { INFO_KEYS } from '../lib/chile.js';
+import { PharmacyLinks, PharmacyPrices } from '../components/Pharmacies.jsx';
+import { getPriceApi } from '../lib/prices.js';
 
 const ICONS = {
   uses: Target, posology: ClipboardList, contraindications: TriangleAlert, sideEffects: Activity, notes: StickyNote,
@@ -184,6 +186,8 @@ export default function DetailScreen({ med, onDelete, onUpdate }) {
         </div>
       )}
 
+      <BuyAgain med={med} />
+
       <p className="disclaimer">
         <Info size={16} aria-hidden="true" />
         Información de referencia personal. No reemplaza el prospecto ni la indicación de tu médico o farmacéutico.
@@ -209,6 +213,52 @@ export default function DetailScreen({ med, onDelete, onUpdate }) {
         </div>
       )}
     </main>
+  );
+}
+
+const normQ = (x) => (x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/** Comprar de nuevo: links a las farmacias (y precios, si hay servidor configurado). */
+function BuyAgain({ med }) {
+  const dose = (med.dosage || '').replace(/\s+/g, '');
+  const byName = [med.name.trim(), dose].filter(Boolean).join(' ');
+  const active = (med.activeIngredient || '').trim();
+  // Por principio activo aparecen otras marcas y genéricos (suelen ser más baratos).
+  const byActive = active && !normQ(med.name).includes(normQ(active)) ? [active, dose].filter(Boolean).join(' ') : '';
+  const [query, setQuery] = useState(byName);
+  const [prices, setPrices] = useState(false);
+  const status = stockStatus(med);
+  const hasApi = Boolean(getPriceApi());
+  if (!med.name.trim()) return null;
+  return (
+    <section className={`card buy-card${status === 'empty' || status === 'low' ? ' buy-urgent' : ''}`} aria-label="Comprar de nuevo">
+      <h2 className="buy-title">
+        <ShoppingCart size={20} aria-hidden="true" /> {status === 'empty' ? 'Se te acabó: cotiza en farmacias' : 'Comprar de nuevo'}
+      </h2>
+      {byActive && (
+        <div className="chips wrap" role="group" aria-label="Buscar por">
+          <button type="button" className={`chip${query === byName ? ' selected' : ''}`} aria-pressed={query === byName} onClick={() => setQuery(byName)}>
+            {med.name.trim()}
+          </button>
+          <button type="button" className={`chip${query === byActive ? ' selected' : ''}`} aria-pressed={query === byActive} onClick={() => setQuery(byActive)}>
+            {active} (otras marcas)
+          </button>
+        </div>
+      )}
+      {prices ? (
+        <PharmacyPrices query={query} />
+      ) : (
+        <>
+          <p className="help">Busca “{query}” en:</p>
+          <PharmacyLinks query={query} />
+          {hasApi && (
+            <button type="button" className="btn btn-tonal" onClick={() => setPrices(true)}>
+              <ShoppingCart size={18} aria-hidden="true" /> Ver precios aquí
+            </button>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
