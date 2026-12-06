@@ -11,6 +11,7 @@ import { analyzePackageText } from '../lib/identify.js';
 import { downloadPhoto, findOfficialPhoto, getMedicationInfo, searchMedications } from '../lib/cima.js';
 import { downloadChilePhoto, findChilePhoto, getChileInfo, hasChileApi, infoFromActive, INFO_KEYS, searchChile } from '../lib/chile.js';
 import { navigate } from '../lib/router.js';
+import { autoComplete } from '../lib/autofill.js';
 import { formatDate, relativeExpiry } from '../lib/dates.js';
 import { defaultUnit, emptyMed, FORMS, INFO_FIELDS, UNITS, unitOf } from '../lib/meds.js';
 import { goBack } from '../lib/router.js';
@@ -69,6 +70,23 @@ export default function FormScreen({ initial, prefill, onSave }) {
     }
   };
 
+  // Detección automática del principio activo + información (sin que el usuario escriba nada).
+  const [auto, setAuto] = useState({ state: 'idle' });
+  const runAuto = async (m, hints = ident.hints || {}) => {
+    const needs = !(m.activeIngredient || '').trim() || INFO_KEYS.some((k) => !(m[k] || '').trim());
+    if (!needs || !(m.name || '').trim() || !navigator.onLine) return;
+    setAuto({ state: 'loading' });
+    try {
+      const { update, active } = await autoComplete(m, hints);
+      // Solo se aplican a campos que siguen vacíos (el usuario pudo escribir mientras tanto).
+      patch((p) => Object.fromEntries(Object.entries(update).filter(([k]) => !(p[k] || '').trim())));
+      const n = Object.keys(update).length;
+      setAuto({ state: n ? 'done' : 'none', active, detected: Boolean(update.activeIngredient), n });
+    } catch {
+      setAuto({ state: 'none' });
+    }
+  };
+
   const nameError = touched && !med.name.trim() ? 'Escribe el nombre del medicamento' : '';
 
   const next = () => {
@@ -81,6 +99,8 @@ export default function FormScreen({ initial, prefill, onSave }) {
     if (step === 0 && !med._officialPhoto && photoSearch.state === 'idle' && navigator.onLine) {
       fetchOfficialPhoto(med, { silent: true });
     }
+    // Y detectamos el principio activo / completamos la información si falta algo.
+    if (step === 0 && auto.state !== 'loading') runAuto(med);
     setStep((s) => s + 1);
     window.scrollTo(0, 0);
   };
@@ -130,10 +150,10 @@ export default function FormScreen({ initial, prefill, onSave }) {
 
       <div className="form-body">
         {step === 0 && (
-          <StepPhoto med={med} set={set} patch={patch} nameError={nameError} ident={ident} setIdent={setIdent} editing={editing} photoSearch={photoSearch} setPhotoSearch={setPhotoSearch} fetchOfficialPhoto={fetchOfficialPhoto} />
+          <StepPhoto med={med} set={set} patch={patch} nameError={nameError} ident={ident} setIdent={setIdent} editing={editing} photoSearch={photoSearch} setPhotoSearch={setPhotoSearch} fetchOfficialPhoto={fetchOfficialPhoto} runAuto={runAuto} auto={auto} />
         )}
         {step === 1 && <StepExpiry med={med} set={set} />}
-        {step === 2 && <StepInfo med={med} set={set} patch={patch} />}
+        {step === 2 && <StepInfo med={med} set={set} patch={patch} auto={auto} />}
       </div>
 
       <div className="bottom-actions">
@@ -179,7 +199,7 @@ function PhotoPicker({ onPick, children, camera = true, className = 'btn btn-ton
   );
 }
 
-function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photoSearch, setPhotoSearch, fetchOfficialPhoto }) {
+function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photoSearch, setPhotoSearch, fetchOfficialPhoto, runAuto, auto }) {
   const url = usePhotoURL(med.photo);
   const [query, setQuery] = useState('');
 
@@ -278,6 +298,7 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
       }
     }
     setIdent((s) => ({ ...s, state: 'filled', requiresPrescription, filledFrom: 'chile' }));
+    if (!update.activeIngredient || INFO_KEYS.some((k) => !update[k])) runAuto({ ...med, ...update }, ident.hints);
   };
 
   const choose = async (result) => {
@@ -360,12 +381,14 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
         onUseRead={() => {
           const h = ident.hints || {};
           const formMap = { comprimido: 'tableta', capsula: 'capsula', solucion: 'jarabe', granulado: 'sobre', crema: 'crema', gotas: 'gotas' };
-          patch({
+          const upd = {
             name: med.name || h.name || query,
             ...(h.dosage && !med.dosage ? { dosage: h.dosage } : {}),
             ...(formMap[h.formHint] ? { form: formMap[h.formHint] } : {}),
-          });
+          };
+          patch(upd);
           setIdent({ state: 'idle' });
+          runAuto({ ...med, ...upd }, h);
         }}
         hasPhoto={Boolean(med._userPhoto || med.photo)}
       />
@@ -400,7 +423,8 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
             <input id="f-dose" value={med.dosage} onChange={(e) => set('dosage', e.target.value)} placeholder="500 mg" />
           </Field>
         </div>
-        <ActiveFill med={med} patch={patch} />
+        <AutoStatus auto={auto} />
+        {auto.state !== 'loading' && <ActiveFill med={med} patch={patch} />}
         <fieldset className="field">
           <legend>Presentación</legend>
           <div className="chips wrap">
@@ -896,10 +920,31 @@ function ActiveFill({ med, patch, always = false }) {
   );
 }
 
-function StepInfo({ med, set, patch }) {
+function AutoStatus({ auto }) {
+  if (auto.state === 'loading') {
+    return (
+      <p className="photo-status" role="status">
+        <Loader2 className="spin" size={16} aria-hidden="true" /> Detectando el principio activo y buscando su información…
+      </p>
+    );
+  }
+  if (auto.state === 'done') {
+    return (
+      <p className="photo-status ok" role="status">
+        <BadgeCheck size={16} aria-hidden="true" />
+        {auto.detected ? `Detectamos el principio activo: ${auto.active}. ` : ''}
+        Completamos la información automáticamente; revísala y edita lo que necesites.
+      </p>
+    );
+  }
+  return null;
+}
+
+function StepInfo({ med, set, patch, auto }) {
   return (
     <section className="field-group">
-      <ActiveFill med={med} patch={patch} always />
+      <AutoStatus auto={auto} />
+      {auto.state !== 'loading' && <ActiveFill med={med} patch={patch} always />}
       {med.source && (
         <div className="source-note">
           <BadgeCheck size={18} aria-hidden="true" />

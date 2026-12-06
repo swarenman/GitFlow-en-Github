@@ -199,6 +199,24 @@ async function fromCima(active, dosage) {
   return pick ? getMedicationInfo(pick.id) : null;
 }
 
+/** Principio activo de un producto chileno (ficha de la farmacia, su texto o su nombre). */
+export async function activeOfProduct(result) {
+  const raw = result.raw || {};
+  if (raw.active) return titleCase(raw.active).replace(/\s*\/\s*/g, ' + ');
+  const fromName = detectActive(result.officialName);
+  if (fromName) return titleCase(fromName);
+  if (raw.source === 'ahumada') {
+    try {
+      const d = await (await api(`/detalle?url=${encodeURIComponent(raw.url)}`)).json();
+      const a = d.active || activeFromText(d.info);
+      if (a) return titleCase(a).replace(/\s*\/\s*/g, ' + ');
+    } catch {
+      /* opcional */
+    }
+  }
+  return '';
+}
+
 /** Datos completos del producto elegido. */
 export async function getChileInfo(result, { activeHint = '' } = {}) {
   const raw = result.raw || {};

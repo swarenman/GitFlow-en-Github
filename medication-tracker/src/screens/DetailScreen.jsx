@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import {
-  ArrowLeft, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical, Minus, Plus, PackageOpen, Boxes,
+  ArrowLeft, Loader2, Sparkles, Pencil, Trash2, Share2, Info, BadgeCheck, ExternalLink, Target, ClipboardList, TriangleAlert, Activity, StickyNote, MapPin, FlaskConical, Minus, Plus, PackageOpen, Boxes,
 } from 'lucide-react';
 import { Accordion, ExpiryBadge, FormIcon, Sheet, usePhotoURL } from '../components/ui.jsx';
 import { formatDate } from '../lib/dates.js';
 import { formLabel, stockStatus, stockText, unitOf } from '../lib/meds.js';
 import { goBack, navigate } from '../lib/router.js';
+import { autoComplete } from '../lib/autofill.js';
+import { INFO_KEYS } from '../lib/chile.js';
 
 const ICONS = {
   uses: Target, posology: ClipboardList, contraindications: TriangleAlert, sideEffects: Activity, notes: StickyNote,
@@ -23,6 +25,20 @@ export default function DetailScreen({ med, onDelete, onUpdate }) {
   const [confirm, setConfirm] = useState(false);
   const [zoom, setZoom] = useState(false);
   const filled = SECTIONS.filter((s) => med[s.key]?.trim());
+  const [auto, setAuto] = useState('idle');
+  const missing = !med.activeIngredient?.trim() || INFO_KEYS.some((k) => !med[k]?.trim());
+  const runAuto = async () => {
+    setAuto('loading');
+    try {
+      const { update } = await autoComplete(med);
+      if (Object.keys(update).length) {
+        await onUpdate({ ...med, ...update });
+        setAuto('done');
+      } else setAuto('none');
+    } catch {
+      setAuto('none');
+    }
+  };
 
   const share = async () => {
     const text = [
@@ -100,6 +116,29 @@ export default function DetailScreen({ med, onDelete, onUpdate }) {
             )}
           </dl>
         </div>
+      )}
+
+      {missing && navigator.onLine && auto !== 'done' && (
+        <div className="card auto-card">
+          {auto === 'loading' ? (
+            <p className="photo-status" role="status">
+              <Loader2 className="spin" size={16} aria-hidden="true" /> Detectando el principio activo y buscando su información…
+            </p>
+          ) : auto === 'none' ? (
+            <p className="photo-status warn" role="status">
+              <Info size={16} aria-hidden="true" /> No encontramos más información automáticamente. Puedes completarla en Editar.
+            </p>
+          ) : (
+            <button className="btn btn-tonal" onClick={runAuto}>
+              <Sparkles size={18} aria-hidden="true" /> Completar información automáticamente
+            </button>
+          )}
+        </div>
+      )}
+      {auto === 'done' && (
+        <p className="photo-status ok auto-done" role="status">
+          <BadgeCheck size={16} aria-hidden="true" /> Información completada automáticamente. Revísala y edita lo que necesites.
+        </p>
       )}
 
       <div className="sections">
