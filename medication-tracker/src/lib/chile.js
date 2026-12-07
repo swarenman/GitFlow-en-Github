@@ -7,6 +7,7 @@ import { getPriceApi } from './prices.js';
 import { getMedicationInfo, searchMedications } from './cima.js';
 import { defaultUnit } from './meds.js';
 import { detectActive } from './prescription.js';
+import { wikiInfo } from './wiki.js';
 
 const STORES = { ahumada: 'Ahumada', drsimi: 'Dr. Simi' };
 
@@ -298,7 +299,19 @@ export async function getChileInfo(result, { activeHint = '' } = {}) {
   if (info.description && active) {
     info.description = info.description.replace(/^[^.]*?contiene (el|los) principios? activos?\s+/i, `${info.name} contiene el principio activo `);
   }
-  if (cimaUsed) info.source.name += ' · info del principio activo: CIMA';
+  // Último respaldo: Wikipedia (principios activos que no se venden en España).
+  let wikiUsed = false;
+  if (active && INFO_KEYS.some((k) => k !== 'category' && !info[k])) {
+    const w = await wikiInfo(activeRaw || active);
+    for (const k of Object.keys(w)) {
+      if (!info[k]) {
+        info[k] = w[k];
+        wikiUsed = true;
+      }
+    }
+  }
+  const extra = [cimaUsed && 'CIMA', wikiUsed && 'Wikipedia'].filter(Boolean);
+  if (extra.length) info.source.name += ` · info del principio activo: ${extra.join(' y ')}`;
   return info;
 }
 
@@ -332,6 +345,10 @@ export async function infoFromActive({ active, dosage = '', name = '' }) {
     if (c) for (const k of INFO_KEYS) if (!out[k] && c[k]) out[k] = c[k];
   } catch (e) {
     if (!Object.keys(out).length) throw e;
+  }
+  if (INFO_KEYS.some((k) => k !== 'category' && !out[k])) {
+    const w = await wikiInfo(a);
+    for (const k of Object.keys(w)) if (!out[k]) out[k] = w[k];
   }
   if (out.description && name) {
     out.description = out.description.replace(/^[^.]*?contiene (el|los) principios? activos?\s+/i, `${name} contiene el principio activo `);

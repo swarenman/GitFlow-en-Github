@@ -88,7 +88,11 @@ export default function FormScreen({ initial, prefill, onSave }) {
         };
       });
       const n = Object.keys(update).length;
-      setAuto({ state: n ? 'done' : 'none', active, detected: Boolean(update.activeIngredient), n });
+      const LABELS = { description: 'descripción', uses: 'para qué sirve', posology: 'cómo tomarlo', contraindications: 'contraindicaciones', sideEffects: 'efectos secundarios' };
+      const has = (k) => (m[k] || '').trim() || update[k];
+      const missing = Object.keys(LABELS).filter((k) => !has(k)).map((k) => LABELS[k]);
+      const some = Object.keys(LABELS).some(has);
+      setAuto({ state: n ? 'done' : 'none', active, detected: Boolean(update.activeIngredient), n, missing, some });
     } catch {
       setAuto({ state: 'none' });
     }
@@ -1023,6 +1027,17 @@ function AutoStatus({ auto, med }) {
   }
   // Si el usuario cambió el principio activo detectado, este aviso ya no aplica.
   if (auto.state === 'done' && auto.detected && med && normA(med.activeIngredient) !== normA(auto.active)) return null;
+  if (auto.state === 'none' && auto.active && auto.missing?.length) {
+    return (
+      <p className="photo-status warn" role="status">
+        <CircleAlert size={16} aria-hidden="true" />{' '}
+        {auto.some
+          ? `No encontramos: ${auto.missing.join(', ')}. `
+          : `No encontramos información de uso de ${auto.active} en las fuentes disponibles. `}
+        Puedes completarlo a mano en el paso Información, por ejemplo con el folleto que viene en la caja.
+      </p>
+    );
+  }
   if (auto.state === 'done') {
     return (
       <p className="photo-status ok" role="status">
