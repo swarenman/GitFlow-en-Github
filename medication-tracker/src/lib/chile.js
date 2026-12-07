@@ -41,6 +41,27 @@ export function chileName(full) {
   return titleCase(cut.replace(/[/+].*$/, '').trim()) || titleCase(full);
 }
 
+const FORM_WORD = /^(x|comprimidos?|c[aá]psulas?|tabletas?|grageas?|jarabe|soluci[oó]n|suspensi[oó]n|gotas|crema|gel|polvo|sobres?|recubiertos?|oral|ml)$/i;
+
+/**
+ * Productos con dos principios activos. Ej.:
+ *  "Amoxicilina 875 mg ácido clavulánico 125 mg 14 comprimidos" (Dr. Simi)
+ *  "Amoxicilina/Ácido Clavulánico 875/125 mg x 14 Comprimidos" (Ahumada)
+ * → { name: "Amoxicilina + Ácido Clavulánico", dosage: "875/125 mg" }
+ */
+export function comboOf(full) {
+  const t = (full || '').replace(/\s+/g, ' ').trim();
+  const num = '(\\d+(?:[.,]\\d+)?)';
+  const unit = '(mg|g|mcg|ui)';
+  let m = t.match(new RegExp(`^(.+?) ${num} ?${unit} (?:\\+ |y |con )?([a-záéíóúñü][a-záéíóúñü ]+?) ${num} ?${unit}\\b`, 'i'));
+  if (m && !FORM_WORD.test(m[4].split(' ')[0]) && !/\d/.test(m[1])) {
+    return { name: `${titleCase(m[1])} + ${titleCase(m[4])}`, dosage: `${m[2]}/${m[5]} ${m[6].toLowerCase()}` };
+  }
+  m = t.match(new RegExp(`^([^/+\\d]+?) ?[/+] ?([^/+\\d]+?) ${num} ?(?:${unit})? ?/ ?${num} ?${unit}`, 'i'));
+  if (m) return { name: `${titleCase(m[1])} + ${titleCase(m[2])}`, dosage: `${m[3]}/${m[5]} ${m[6].toLowerCase()}` };
+  return null;
+}
+
 function formId(text) {
   const t = (text || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   if (/capsul/.test(t)) return 'capsula';
@@ -62,13 +83,14 @@ function packOf(name) {
 }
 
 function mapItem(it) {
+  const combo = comboOf(it.name);
   return {
     id: it.id,
     source: 'chile',
     store: STORES[it.source] || it.source,
     officialName: it.name,
-    name: chileName(it.name),
-    dosage: it.dosage || '',
+    name: combo?.name || chileName(it.name),
+    dosage: combo?.dosage || it.dosage || '',
     form: it.form || '',
     lab: labName(it.lab),
     thumb: it.image,
@@ -166,10 +188,14 @@ export async function searchChile(query, hints = {}) {
     .filter((it) => it.kind)
     .map((it) => ({ ...it, similar: it.kind === 'similar' }))
     .sort((a, b) => a.similar - b.similar);
-  if (hints.formHint) {
-    const f = formId(hints.formHint);
-    items = [...items].sort((a, b) => a.similar - b.similar || (formId(b.officialName) === f) - (formId(a.officialName) === f));
-  }
+  // Primero la misma dosis que la caja (875/125 mg antes que 500 mg), luego la misma forma.
+  const dk = (d) => norm(d).replace(/\s/g, '').replace(/,/g, '.');
+  const want = dk(hints.dosage);
+  const doseRank = (it) => (!want ? 0 : dk(it.dosage) === want ? 2 : dk(it.dosage).split('/')[0] === want.split('/')[0].replace(/[a-z]+$/, '') + (dk(it.dosage).match(/[a-z]+$/)?.[0] || '') ? 1 : 0);
+  const f = hints.formHint ? formId(hints.formHint) : '';
+  items = [...items].sort(
+    (a, b) => a.similar - b.similar || doseRank(b) - doseRank(a) || (f ? (formId(b.officialName) === f) - (formId(a.officialName) === f) : 0)
+  );
   return items;
 }
 
@@ -184,10 +210,23 @@ const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,
 /** Los textos de CIMA nombran el producto español ("Etoricoxib cinfa"): se cambia por el nombre propio. */
 function renameCima(c, name) {
   if (!c?.name || !name) return c;
-  const brand = c.name.trim();
-  const re = new RegExp(brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  // Insensible a tildes: CIMA escribe "ACIDO CLAVULANICO", el texto "Ácido clavulánico".
+  const VOW = { a: '[aá]', e: '[eé]', i: '[ií]', o: '[oó]', u: '[uúü]', n: '[nñ]' };
+  const esc = (x) =>
+    norm(x)
+      .replace(/\s*\/\s*/g, '/')
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/[aeioun]/g, (ch) => VOW[ch])
+      .replace(/\//g, '\\s*/\\s*')
+      .replace(/ +/g, '\\s+');
+  const full = c.name.trim();
+  // Nombre comercial sin dosis ni forma: "Amoxicilina/Ácido clavulánico Viatris 875 mg/125 mg…" → "…Viatris".
+  const short = full.split(/\s(?=\d)/)[0].trim();
+  const res = [full, short].filter((x, i, a) => x.length >= 4 && a.indexOf(x) === i).map((x) => new RegExp(esc(x), 'gi'));
   const out = { ...c };
-  for (const k of ['uses', 'posology', 'contraindications', 'sideEffects', 'description']) if (out[k]) out[k] = out[k].replace(re, name);
+  for (const k of ['uses', 'posology', 'contraindications', 'sideEffects', 'description']) {
+    if (out[k]) out[k] = res.reduce((t, re) => t.replace(re, name), out[k]);
+  }
   return out;
 }
 

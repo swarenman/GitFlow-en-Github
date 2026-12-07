@@ -233,6 +233,19 @@ function StepPhoto({ med, set, patch, nameError, ident, setIdent, editing, photo
           setQuery(alt);
         }
       }
+      // Hay resultados pero ninguno con la dosis de la caja (ej. "Kitadol Paracetamol" solo trae el jarabe):
+      // probamos las otras búsquedas, incluida la marca sola, y ponemos primero las que sí coinciden.
+      const dk = (d) => (d || '').toLowerCase().replace(/\s/g, '').replace(/,/g, '.');
+      const doseOk = (list) => list.some((r) => dk(r.dosage) === dk(hints.dosage) && !r.similar);
+      if (origin === 'chile' && hints.dosage && results.length && !doseOk(results)) {
+        for (const alt of (hints.queries || []).filter((x) => x !== q)) {
+          const more = await search(alt);
+          if (doseOk(more)) {
+            results = [...more, ...results.filter((r) => !more.some((m) => m.id === r.id))];
+            break;
+          }
+        }
+      }
       // Sin resultados en Chile: probamos la base de España.
       if (!results.length && origin === 'chile') {
         results = await searchMedications(q, hints).catch(() => []);

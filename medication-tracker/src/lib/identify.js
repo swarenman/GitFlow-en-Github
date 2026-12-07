@@ -21,7 +21,12 @@ const normalize = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''
  */
 export function analyzePackageText({ text, words }) {
   const dosageMatch = (text || '').match(/(\d+(?:[.,]\d+)?)\s?(mg|g|mcg|µg|ug|ml|ui|%)(?:\s?\/\s?(\d+(?:[.,]\d+)?)?\s?(ml|g|dosis))?/i);
-  const dosage = dosageMatch ? dosageMatch[0].replace(/\s+/g, ' ').trim() : '';
+  // Combinaciones: "875 mg / 125 mg", "875/125 mg" o solo "875/125" (no confundir con fechas 05/2027).
+  const combo = (text || '').match(/\b(\d{2,4}(?:[.,]\d+)?)\s?(?:mg)?\s?\/\s?(\d{2,4}(?:[.,]\d+)?)(?!\s?(?:ml|l)\b)\s?(mg|mcg|g)?\b/i);
+  const comboOk = combo && Number(combo[1]) > 12 && !/^(19|20)\d\d$/.test(combo[2]) && (combo[3] || Number(combo[1]) >= 50);
+  const dosage = comboOk
+    ? `${combo[1]}/${combo[2]} ${(combo[3] || 'mg').toLowerCase()}`
+    : dosageMatch ? dosageMatch[0].replace(/\s+/g, ' ').trim() : '';
 
   const seen = new Set();
   const candidates = [];
