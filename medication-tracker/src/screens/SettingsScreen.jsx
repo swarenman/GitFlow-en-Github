@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, Upload, Moon, Sun, SunMoon, ShieldCheck, Smartphone, ChevronRight, Store, Loader2 } from 'lucide-react';
 import { exportBackup, importBackup } from '../lib/db.js';
 import { cleanApiUrl, clp, fetchPrices, getPriceApi, setPriceApi } from '../lib/prices.js';
+import { catalogStatus, contributeMed } from '../lib/chile.js';
 
 const THEMES = [
   { id: 'system', label: 'Sistema', Icon: SunMoon },
@@ -104,7 +105,7 @@ export default function SettingsScreen({ meds, onImported, notify }) {
         </div>
       </section>
 
-      <PriceServer notify={notify} />
+      <PriceServer notify={notify} meds={meds} />
 
       <section className="settings-group">
         <h2 className="group-title">Acerca de</h2>
@@ -129,9 +130,71 @@ export default function SettingsScreen({ meds, onImported, notify }) {
   );
 }
 
-function PriceServer({ notify }) {
+/** Aportar los medicamentos del botiquín a la base compartida (solo información general). */
+function Contribute({ meds, onDone }) {
+  const [step, setStep] = useState('idle'); // idle | confirm | sending | done
+  const [progress, setProgress] = useState({ i: 0, n: 0, sent: 0 });
+  const usable = meds.filter((m) => (m.activeIngredient || '').trim());
+  if (!usable.length) return null;
+  const run = async () => {
+    setStep('sending');
+    let sent = 0;
+    let withData = 0;
+    for (let i = 0; i < usable.length; i++) {
+      setProgress({ i: i + 1, n: usable.length, sent: withData });
+      const k = await contributeMed(usable[i]);
+      sent += k;
+      if (k) withData++;
+    }
+    setProgress({ i: usable.length, n: usable.length, sent: withData });
+    setStep('done');
+    onDone();
+  };
+  if (step === 'sending') {
+    return (
+      <p className="photo-status" role="status">
+        <Loader2 className="spin" size={16} aria-hidden="true" /> Guardando en la base… {progress.i} de {progress.n}
+      </p>
+    );
+  }
+  if (step === 'done') {
+    return <p className="help ok-text">✓ Listo: {progress.sent} de {progress.n} medicamentos aportados a la base.</p>;
+  }
+  if (step === 'confirm') {
+    return (
+      <div className="confirm-box" role="alert">
+        <p>
+          Se guardará en la base compartida la información general de {usable.length}{' '}
+          {usable.length === 1 ? 'medicamento' : 'medicamentos'}: nombre, principio activo, dosis e información de uso.
+          <strong> No se envían</strong> tus cantidades, notas, fechas de vencimiento, ubicación ni fotos. Lo que ya existe en
+          la base no se reemplaza.
+        </p>
+        <div className="row">
+          <button type="button" className="btn btn-outline grow" onClick={() => setStep('idle')}>Cancelar</button>
+          <button type="button" className="btn btn-primary grow" onClick={run}>Guardar</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <button type="button" className="btn btn-tonal" onClick={() => setStep('confirm')}>
+      <Upload size={18} aria-hidden="true" /> Guardar mis {usable.length} medicamentos en la base
+    </button>
+  );
+}
+
+function PriceServer({ notify, meds = [] }) {
   const [value, setValue] = useState(getPriceApi);
   const [state, setState] = useState(getPriceApi() ? 'saved' : 'idle'); // idle | testing | saved | error
+  const [db, setDb] = useState(null); // estado de la base de datos compartida
+  useEffect(() => {
+    if (state !== 'saved') return undefined;
+    let alive = true;
+    catalogStatus().then((st) => alive && setDb(st));
+    return () => {
+      alive = false;
+    };
+  }, [state]);
 
   const save = async () => {
     const url = cleanApiUrl(value);
@@ -183,6 +246,16 @@ function PriceServer({ notify }) {
           </button>
         </div>
         {state === 'saved' && <p className="help ok-text">✓ Conectado. Verás precios en la pestaña Receta.</p>}
+        {state === 'saved' && db && (
+          <p className={`help${db.db ? ' ok-text' : ''}`}>
+            {db.db
+              ? `✓ Base de datos de medicamentos conectada: ${db.productos} ${db.productos === 1 ? 'producto' : 'productos'} y ${db.activos} ${db.activos === 1 ? 'principio activo' : 'principios activos'} guardados.`
+              : 'Base de datos de medicamentos: no conectada (opcional). La información se busca en internet cada vez.'}
+          </p>
+        )}
+        {state === 'saved' && db?.db && (
+          <Contribute meds={meds} onDone={() => catalogStatus().then(setDb)} />
+        )}
         {state === 'error' && (
           <p className="help error-text">No pudimos conectar. Revisa la dirección y que el servidor esté publicado.</p>
         )}

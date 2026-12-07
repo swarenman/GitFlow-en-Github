@@ -13,18 +13,98 @@ const STORES = { ahumada: 'Ahumada', drsimi: 'Dr. Simi' };
 
 export const hasChileApi = () => Boolean(getPriceApi());
 
-async function api(path) {
+async function api(path, opts) {
   const base = getPriceApi();
   if (!base) throw new Error('sin-servidor');
   let res;
   try {
-    res = await fetch(`${base}${path}`);
+    res = await fetch(`${base}${path}`, opts);
   } catch {
     throw new Error('Sin conexión a internet. Conéctate para buscar la información del medicamento.');
   }
   if (!res.ok) throw new Error('El servidor de farmacias no respondió. Intenta de nuevo.');
   return res;
 }
+
+/* ---------- Catálogo compartido (base de datos en el servidor) ---------- */
+// La primera vez que alguien busca un medicamento se guarda lo encontrado; después se lee al instante.
+// Si el servidor no tiene base de datos, estas funciones no hacen nada y todo sigue como siempre.
+
+/** Lee del catálogo. Devuelve los datos guardados o null. Nunca falla (sin base = null). */
+export async function catalogGet(tipo, clave) {
+  if (!hasChileApi() || !clave || String(clave).trim().length < 3) return null;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 4000); // si la base tarda, se busca en internet como siempre
+    const r = await (await api(`/catalogo?tipo=${tipo}&clave=${encodeURIComponent(clave)}`, { signal: ctrl.signal })).json();
+    clearTimeout(t);
+    return r.hit ? r.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Guarda en el catálogo (en segundo plano, sin esperar ni avisar errores). */
+export function catalogPut(tipo, clave, data) {
+  if (!hasChileApi() || !clave || String(clave).trim().length < 3) return;
+  const clean = Object.fromEntries(Object.entries(data || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined && v !== false));
+  if (!Object.keys(clean).length) return;
+  // text/plain: no requiere consulta previa de permisos (CORS), es más rápido.
+  api('/catalogo', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ tipo, clave, data: clean }) }).catch(() => {});
+}
+
+/**
+ * Aporta un medicamento del botiquín al catálogo compartido. Solo información general (nombre, principio
+ * activo, dosis, información de uso). Nunca cantidades, notas, fechas, ubicación ni fotos.
+ * No reemplaza lo que ya existe en la base: solo completa lo que falta. Devuelve cuántos registros aportó.
+ */
+export async function contributeMed(med) {
+  const send = async (tipo, clave, data) => {
+    const clean = Object.fromEntries(Object.entries(data).filter(([, v]) => typeof v === 'string' ? v.trim() : v));
+    if (!clave || clave.trim().length < 3 || !Object.keys(clean).length) return 0;
+    try {
+      const r = await (await api('/catalogo', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ tipo, clave, data: clean }) })).json();
+      return r.ok ? 1 : 0;
+    } catch {
+      return 0;
+    }
+  };
+  const name = (med.name || '').trim();
+  const active = (med.activeIngredient || '').trim();
+  const dose = (med.dosage || '').replace(/\s+/g, '');
+  const info = Object.fromEntries(INFO_KEYS.map((k) => [k, (med[k] || '').trim()]));
+  let n = 0;
+  if (name && active) n += await send('nombre', `${name}|${dose}`, { activeIngredient: active });
+  if (active && INFO_TEXT.some((k) => info[k])) n += await send('activo', `${active}|${dose}`, info);
+  const reg = med.source?.registro;
+  if (reg) {
+    n += await send('producto', `registro|${reg.split('/')[0]}`, {
+      activeIngredient: active,
+      form: med.form,
+      ...info,
+      sourceName: med.source?.name || '',
+      registro: reg,
+      lab: med.source?.lab || '',
+      url: /^https:/.test(med.source?.url || '') ? med.source.url : '',
+    });
+  }
+  return n;
+}
+
+/** ¿El servidor tiene la base de datos conectada? → { db, productos, activos } o null */
+export async function catalogStatus() {
+  try {
+    return await (await api('/catalogo/estado')).json();
+  } catch {
+    return null;
+  }
+}
+
+const INFO_TEXT = ['description', 'uses', 'posology', 'contraindications', 'sideEffects'];
+const productKey = (result) => {
+  const raw = result.raw || {};
+  return raw.registro ? `registro|${raw.registro.split('/')[0]}` : raw.url ? `url|${raw.url.replace(/^https?:\/\/(www\.)?/, '').split('?')[0]}` : '';
+};
 
 function titleCase(s) {
   const small = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'con', 'en', 'para', 'por', 'x']);
@@ -258,7 +338,65 @@ export async function activeOfProduct(result) {
 }
 
 /** Datos completos del producto elegido. */
-export async function getChileInfo(result, { activeHint = '' } = {}) {
+export async function getChileInfo(result, opts = {}) {
+  const key = productKey(result);
+  const cached = await catalogGet('producto', key);
+  // Ya guardado y completo: se usa al instante (nombre, dosis y foto vienen del resultado elegido).
+  // (searched: ya se buscó en todas las fuentes; lo que falta no está en ninguna, no se repite la búsqueda.)
+  if (cached && cached.activeIngredient && (cached.searched || INFO_TEXT.every((k) => cached[k]))) return fromCatalog(result, cached);
+  const info = await buildChileInfo(result, opts);
+  if (cached) {
+    // Lo que otro usuario ya encontró completa lo que esta vez faltó.
+    for (const k of ['activeIngredient', ...INFO_KEYS]) if (!info[k] && cached[k]) info[k] = cached[k];
+  }
+  if (info.activeIngredient || INFO_TEXT.some((k) => info[k])) {
+    const pack = info.packSizes?.[0];
+    catalogPut('producto', key, {
+      activeIngredient: info.activeIngredient,
+      form: info.form,
+      ...Object.fromEntries(INFO_KEYS.map((k) => [k, info[k]])),
+      imageUrl: info.imageUrl,
+      requiresPrescription: info.requiresPrescription,
+      packSize: pack?.n,
+      packUnit: pack?.unit,
+      sourceName: info.source?.name,
+      registro: info.source?.registro,
+      lab: info.source?.lab,
+      url: info.source?.url,
+      searched: true,
+    });
+  }
+  return info;
+}
+
+/** Arma la información del producto a partir de lo guardado en el catálogo. */
+function fromCatalog(result, c) {
+  const raw = result.raw || {};
+  const form = c.form || formId(raw.form || result.officialName) || 'otro';
+  const pack = c.packSize ? { n: c.packSize, unit: c.packUnit || defaultUnit(form) } : packOf(result.officialName);
+  return {
+    name: result.name,
+    officialName: result.officialName,
+    activeIngredient: c.activeIngredient || '',
+    dosage: result.dosage || '',
+    form,
+    ...Object.fromEntries(INFO_KEYS.map((k) => [k, c[k] || ''])),
+    prospectoUrl: '',
+    packSizes: pack ? [pack] : [],
+    imageUrl: raw.image || result.thumb || c.imageUrl,
+    requiresPrescription: Boolean(c.requiresPrescription || raw.requiresPrescription),
+    source: {
+      name: c.sourceName || `${result.store} (Chile)`,
+      id: c.registro || raw.registro || '',
+      registro: c.registro || raw.registro || '',
+      lab: c.lab || labName(raw.lab),
+      url: raw.url || c.url,
+    },
+    _fromCatalog: true,
+  };
+}
+
+async function buildChileInfo(result, { activeHint = '' } = {}) {
   const raw = result.raw || {};
   let detail = {};
   if (raw.source === 'ahumada') {
@@ -361,9 +499,31 @@ export const INFO_KEYS = ['description', 'category', 'uses', 'posology', 'contra
  * Fuentes: producto equivalente de Dr. Simi (Chile, si hay servidor) y CIMA. Devuelve solo lo encontrado.
  */
 export async function infoFromActive({ active, dosage = '', name = '' }) {
-  const out = {};
   const a = (active || '').trim();
-  if (a.length < 4) return out;
+  if (a.length < 4) return {};
+  // La posología depende de la dosis: la clave es principio activo + dosis.
+  const key = `${a}|${(dosage || '').replace(/\s+/g, '')}`;
+  const cached = await catalogGet('activo', key);
+  if (cached && (cached.searched || INFO_TEXT.every((k) => cached[k]))) return personalize(cached, name);
+  const out = await buildInfoFromActive({ active: a, dosage, name: '' });
+  if (cached) for (const k of INFO_KEYS) if (!out[k] && cached[k]) out[k] = cached[k];
+  if (INFO_TEXT.some((k) => out[k])) catalogPut('activo', key, { ...out, searched: true });
+  return personalize(out, name);
+}
+
+/** "Amoxicilina Viatris contiene…" → "<nombre del usuario> contiene…" */
+function personalize(info, name) {
+  const { searched, ...out } = info;
+  if (out.description && name) {
+    out.description = out.description.replace(/^[^.]*?contiene (el|los) principios? activos?\s+/i, `${name} contiene el principio activo `);
+  }
+  return out;
+}
+
+async function buildInfoFromActive({ active, dosage = '' }) {
+  const out = {};
+  const a = active;
+  const name = '';
   const first = a.split(/\s*[+/,]\s*/)[0];
   if (hasChileApi()) {
     try {

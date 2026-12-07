@@ -8,6 +8,12 @@
  * GET /detalle?url=<ficha de Ahumada>   datos de la ficha: principio activo, registro ISP, marca, laboratorio…
  * GET /imagen?url=<foto del producto>   devuelve la foto (para guardarla en la app)
  *
+ * Catálogo compartido (opcional, con una base Cloudflare D1 conectada con el nombre DB):
+ * GET  /catalogo?tipo=producto&clave=F-22321   información ya guardada de un medicamento → { hit, data }
+ * POST /catalogo  { tipo, clave, data }         guarda lo que la app encontró (solo completa campos vacíos)
+ * GET  /catalogo/estado                         ¿hay base conectada? cuántos medicamentos tiene
+ * Sin base conectada todo funciona igual (la app busca en internet cada vez).
+ *
  * Consulta las búsquedas públicas de cada farmacia y devuelve los primeros productos con su precio.
  * Las farmacias sin lector de precios devuelven solo el enlace de búsqueda.
  * Las respuestas se guardan en caché 1 hora para no repetir consultas.
@@ -279,11 +285,132 @@ const IMAGE_HOSTS = /(^|\.)(farmaciasahumada\.cl|vteximg\.com\.br|vtexassets\.co
 
 /* ---------- servidor ---------- */
 
+/* ---------- Catálogo compartido (Cloudflare D1, opcional) ---------- */
+// Guarda la información de cada medicamento la primera vez que alguien la busca; las siguientes
+// consultas (de cualquier persona) la leen al instante. No guarda precios ni datos de los usuarios.
+const CATALOG_FIELDS = {
+  producto: [
+    'activeIngredient', 'form', 'category', 'description', 'uses', 'posology', 'contraindications', 'sideEffects',
+    'imageUrl', 'requiresPrescription', 'packSize', 'packUnit', 'sourceName', 'registro', 'lab', 'url', 'searched',
+  ],
+  // searched = ya se buscó en todas las fuentes (lo que falta no existe en ellas: no se vuelve a buscar)
+  activo: ['description', 'category', 'uses', 'posology', 'contraindications', 'sideEffects', 'searched'],
+  nombre: ['activeIngredient'],
+};
+const CATALOG_DAYS = 90; // pasado este tiempo la información se vuelve a buscar (y se actualiza)
+const MAX_BODY = 40000;
+let catalogTable = null;
+
+/** La base D1 lista para usar (crea la tabla la primera vez), o null si el worker no tiene base. */
+async function catalogDb(env) {
+  const db = env && env.DB;
+  if (!db) return null;
+  catalogTable ||= db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS catalogo (
+        tipo TEXT NOT NULL, clave TEXT NOT NULL, datos TEXT NOT NULL,
+        consultas INTEGER NOT NULL DEFAULT 0, creado TEXT NOT NULL, actualizado TEXT NOT NULL,
+        PRIMARY KEY (tipo, clave))`
+    )
+    .run()
+    .catch((e) => {
+      catalogTable = null;
+      throw e;
+    });
+  await catalogTable;
+  return db;
+}
+
+const catalogKey = (s) => norm(String(s || '')).replace(/[^a-z0-9/+.|-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+/** Solo campos conocidos, de tipos simples y largo acotado (no se guarda nada más). */
+function catalogClean(tipo, data) {
+  const out = {};
+  for (const k of CATALOG_FIELDS[tipo]) {
+    const v = data && data[k];
+    if (typeof v === 'string' && v.trim()) out[k] = v.trim().slice(0, 4000);
+    else if (typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 100000) out[k] = v;
+    else if (typeof v === 'boolean') out[k] = v;
+  }
+  for (const k of ['imageUrl', 'url']) if (out[k] && !/^https:\/\/[^\s]+$/.test(out[k])) delete out[k];
+  return out;
+}
+
+const fresh = (row) => row && Date.now() - Date.parse(row.actualizado) < CATALOG_DAYS * 864e5;
+
+async function catalogGet(db, tipo, clave, ctx) {
+  const row = await db.prepare('SELECT datos, actualizado FROM catalogo WHERE tipo = ? AND clave = ?').bind(tipo, clave).first();
+  if (!fresh(row)) return { hit: false };
+  ctx?.waitUntil?.(db.prepare('UPDATE catalogo SET consultas = consultas + 1 WHERE tipo = ? AND clave = ?').bind(tipo, clave).run());
+  return { hit: true, data: JSON.parse(row.datos), actualizado: row.actualizado };
+}
+
+async function catalogPut(db, tipo, clave, data) {
+  const now = new Date().toISOString();
+  const row = await db.prepare('SELECT datos, actualizado FROM catalogo WHERE tipo = ? AND clave = ?').bind(tipo, clave).first();
+  let merged = data;
+  if (row) {
+    const old = JSON.parse(row.datos);
+    // Vigente: lo nuevo solo completa lo que faltaba. Vencido: lo nuevo reemplaza (lo que no traiga se conserva).
+    merged = fresh(row) ? { ...data, ...old } : { ...old, ...data };
+    if (fresh(row) && Object.keys(merged).length === Object.keys(old).length) return { ok: true, changed: false };
+  }
+  await db
+    .prepare(
+      `INSERT INTO catalogo (tipo, clave, datos, consultas, creado, actualizado) VALUES (?, ?, ?, 0, ?, ?)
+       ON CONFLICT (tipo, clave) DO UPDATE SET datos = excluded.datos, actualizado = excluded.actualizado`
+    )
+    .bind(tipo, clave, JSON.stringify(merged), now, now)
+    .run();
+  return { ok: true, changed: true };
+}
+
+async function catalog(request, url, env, ctx, json) {
+  let db;
+  try {
+    db = await catalogDb(env);
+  } catch (e) {
+    return json({ db: false, hit: false, error: 'base no disponible' });
+  }
+  if (url.pathname === '/catalogo/estado') {
+    if (!db) return json({ db: false });
+    const { results } = await db.prepare('SELECT tipo, COUNT(*) AS n FROM catalogo GROUP BY tipo').all();
+    const porTipo = Object.fromEntries((results || []).map((r) => [r.tipo, r.n]));
+    return json({ db: true, productos: porTipo.producto || 0, activos: porTipo.activo || 0, nombres: porTipo.nombre || 0 });
+  }
+  if (!db) return json({ db: false, hit: false });
+
+  if (request.method === 'GET') {
+    const tipo = url.searchParams.get('tipo');
+    const clave = catalogKey(url.searchParams.get('clave'));
+    if (!CATALOG_FIELDS[tipo] || clave.length < 3) return json({ error: 'tipo o clave no válidos' }, 400);
+    return json(await catalogGet(db, tipo, clave, ctx));
+  }
+
+  // POST: solo desde la app (origen permitido) y con un cuerpo pequeño.
+  if (!ALLOWED_ORIGINS.includes(request.headers.get('Origin') || '')) return json({ error: 'origen no permitido' }, 403);
+  const text = await request.text();
+  if (text.length > MAX_BODY) return json({ error: 'demasiado grande' }, 413);
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return json({ error: 'json no válido' }, 400);
+  }
+  const tipo = body && body.tipo;
+  const clave = catalogKey(body && body.clave);
+  if (!CATALOG_FIELDS[tipo] || clave.length < 3) return json({ error: 'tipo o clave no válidos' }, 400);
+  const data = catalogClean(tipo, body.data);
+  if (!Object.keys(data).length) return json({ ok: false, error: 'sin datos' }, 400);
+  return json(await catalogPut(db, tipo, clave, data));
+}
+
 function cors(origin) {
   const allowed = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
     'Access-Control-Allow-Origin': allowed,
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
     Vary: 'Origin',
   };
 }
@@ -292,17 +419,26 @@ export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin') || '';
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors(origin) });
-    if (request.method !== 'GET') return new Response('Método no permitido', { status: 405, headers: cors(origin) });
-
     const url = new URL(request.url);
+    const isCatalog = url.pathname === '/catalogo' || url.pathname === '/catalogo/estado';
+    if (request.method !== 'GET' && !(isCatalog && request.method === 'POST')) {
+      return new Response('Método no permitido', { status: 405, headers: cors(origin) });
+    }
+
     const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
-    const json = (data, status = 200) =>
+    const json = (data, status = 200, maxAge = CACHE_SECONDS) =>
       new Response(JSON.stringify(data), {
         status,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${CACHE_SECONDS}`, ...cors(origin) },
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': maxAge ? `public, max-age=${maxAge}` : 'no-store',
+          ...cors(origin),
+        },
       });
 
     try {
+      // El catálogo cambia a medida que se llena: sin caché del navegador.
+      if (isCatalog) return await catalog(request, url, env, ctx, (d, st = 200) => json(d, st, 0));
       if (url.pathname === '/productos') {
         if (q.length < 3) return json({ items: [] });
         const dose = (url.searchParams.get('dosis') || '').slice(0, 20);

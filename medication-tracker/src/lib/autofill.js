@@ -5,7 +5,7 @@
  *  2. Productos vendidos en Chile con ese nombre (Dr. Simi / Ahumada).
  *  3. Palabras del nombre escrito que sean un principio activo (CIMA).
  */
-import { activeOfProduct, hasChileApi, infoFromActive, INFO_KEYS, searchChile } from './chile.js';
+import { activeOfProduct, catalogGet, catalogPut, hasChileApi, infoFromActive, INFO_KEYS, searchChile } from './chile.js';
 import { detectActive } from './prescription.js';
 
 const API = 'https://cima.aemps.es/cima/rest';
@@ -46,8 +46,18 @@ export async function detectActiveAuto({ name = '', dosage = '', hints = {} } = 
   const fromBox = await firstActive(read.filter((w) => !norm(name).split(/\s+/).includes(norm(w))));
   if (fromBox) return fromBox;
 
-  // 2. Productos de Chile con ese nombre
   const n = name.trim();
+  // Ya detectado antes (por cualquier usuario) para este nombre y dosis.
+  const key = `${n}|${(dosage || '').replace(/\s+/g, '')}`;
+  const known0 = n.length >= 3 ? await catalogGet('nombre', key) : null;
+  if (known0?.activeIngredient) return known0.activeIngredient;
+  const found = await detectByName(n, dosage);
+  if (found) catalogPut('nombre', key, { activeIngredient: found });
+  return found;
+}
+
+async function detectByName(n, dosage) {
+  // 2. Productos de Chile con ese nombre
   if (n.length >= 3 && hasChileApi()) {
     try {
       const results = (await searchChile(n, { dosage })).filter((r) => !r.similar).slice(0, 4);
