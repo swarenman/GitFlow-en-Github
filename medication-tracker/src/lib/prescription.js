@@ -163,11 +163,20 @@ export function matchOwned(item, meds) {
 
 /* ---------- Farmacias ---------- */
 
+// Dr. Simi: la página "busca?ft=" ignora la búsqueda (muestra siempre el mismo producto); este formato sí funciona.
+// Su buscador no entiende "+" ni dosis dobles: "A + B 875/125mg" → "a b 875".
+const drSimiUrl = (q) => {
+  const t = encodeURIComponent(
+    q.replace(/\+/g, ' ').replace(/(\d+(?:[.,]\d+)?)\s*\/\s*\d+(?:[.,]\d+)?\s*(?:mg|mcg|g)?/gi, '$1').replace(/\s+/g, ' ').trim().toLowerCase()
+  );
+  return `https://www.drsimi.cl/${t}?_q=${t}&map=ft`;
+};
+
 export const PHARMACIES = [
   { id: 'cruzverde', name: 'Cruz Verde', color: '#00843D', url: (q) => `https://www.cruzverde.cl/search?query=${encodeURIComponent(q)}` },
   { id: 'ahumada', name: 'Ahumada', color: '#E30613', url: (q) => `https://www.farmaciasahumada.cl/search?q=${encodeURIComponent(q)}` },
   { id: 'salcobrand', name: 'Salcobrand', color: '#0055A5', url: (q) => `https://salcobrand.cl/search_result?query=${encodeURIComponent(q)}` },
-  { id: 'drsimi', name: 'Dr. Simi', color: '#1E4FA0', url: (q) => `https://www.drsimi.cl/busca?ft=${encodeURIComponent(q)}` },
+  { id: 'drsimi', name: 'Dr. Simi', color: '#1E4FA0', url: drSimiUrl },
 ];
 
 /** Texto a buscar en la farmacia: principio activo o nombre + concentración. */

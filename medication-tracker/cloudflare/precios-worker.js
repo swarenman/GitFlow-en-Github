@@ -47,7 +47,12 @@ const PHARMACIES = [
   {
     id: 'drsimi',
     name: 'Dr. Simi',
-    searchUrl: (q) => `https://www.drsimi.cl/busca?ft=${enc(q)}`,
+    // "busca?ft=" ignora la búsqueda en la web de Dr. Simi; este formato sí funciona.
+    searchUrl: (q) => {
+      // Su buscador no entiende "+" ni dosis dobles: "A + B 875/125mg" → "a b 875".
+      const t = enc(q.replace(/\+/g, ' ').replace(/(\d+(?:[.,]\d+)?)\s*\/\s*\d+(?:[.,]\d+)?\s*(?:mg|mcg|g)?/gi, '$1').replace(/\s+/g, ' ').trim().toLowerCase());
+      return `https://www.drsimi.cl/${t}?_q=${t}&map=ft`;
+    },
     fetchItems: drSimi,
   },
 ];

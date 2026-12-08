@@ -78,7 +78,7 @@ export function PharmacyPrices({ query }) {
             <div className="price-group-head">
               <span className="ph-dot" aria-hidden="true" />
               <strong>{g.name}</strong>
-              <a href={g.searchUrl} target="_blank" rel="noreferrer">
+              <a href={ph.url ? ph.url(query) : g.searchUrl} target="_blank" rel="noreferrer">
                 Ver todo <ExternalLink size={12} aria-hidden="true" />
               </a>
             </div>

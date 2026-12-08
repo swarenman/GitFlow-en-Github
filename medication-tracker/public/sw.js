@@ -1,5 +1,5 @@
 /* Service worker: la app abre al instante (y sin conexión); los datos ya viven en el teléfono. */
-const CACHE = 'botiquin-v17';
+const CACHE = 'botiquin-v18';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png'];
 // Si la red no responde en este tiempo, se abre la versión guardada (y se actualiza en segundo plano).
 const NET_TIMEOUT = 2500;
