@@ -12,6 +12,7 @@ import { PharmacyPrices } from '../components/Pharmacies.jsx';
 import { detectActiveAuto } from '../lib/autofill.js';
 
 const STORE = 'botiquin-receta';
+const letters = (t) => ((t || '').match(/\p{L}/gu) || []).length;
 
 function loadSaved() {
   try {
@@ -40,22 +41,33 @@ export default function PrescriptionScreen({ meds }) {
   const readPhoto = async (file) => {
     if (!file) return;
     setState({ step: 'reading', progress: 0 });
+    // Varios intentos, del más rápido al más lento: documento normal, texto disperso, sin filtro
+    // (letra de color claro), y la foto girada (tomada de lado).
+    const attempts = [
+      { psm: '4' },
+      { psm: '11' },
+      { psm: '4', gray: false },
+      { psm: '4', rotation: 90 },
+      { psm: '4', rotation: 270 },
+      { psm: '4', rotation: 180 },
+    ];
     try {
-      // Formato de documento (psm 4: columna con líneas de distinto tamaño).
-      let { text } = await readPackageText(file, { psm: '4', width: 2000, onProgress: (p) => setState({ step: 'reading', progress: p }) });
-      let found = parsePrescription(text);
-      if (!found.length) {
-        ({ text } = await readPackageText(file, { psm: '11', width: 2000, onProgress: (p) => setState({ step: 'reading', progress: p }) }));
-        found = parsePrescription(text);
+      let best = '';
+      for (let i = 0; i < attempts.length; i++) {
+        const onProgress = (p) => setState({ step: 'reading', progress: (i + p) / attempts.length, attempt: i });
+        const { text } = await readPackageText(file, { width: 2000, ...attempts[i], onProgress });
+        const found = parsePrescription(text);
+        if (found.length) {
+          setRawText(text);
+          setItems(found);
+          setSavedAt(new Date().toISOString());
+          setState({ step: 'idle' });
+          return;
+        }
+        if (letters(text) > letters(best)) best = text;
       }
-      setRawText(text);
-      if (!found.length) {
-        setState({ step: 'error' });
-        return;
-      }
-      setItems(found);
-      setSavedAt(new Date().toISOString());
-      setState({ step: 'idle' });
+      setRawText(best.trim());
+      setState({ step: 'error' });
     } catch (e) {
       console.error(e);
       setState({ step: 'error' });
@@ -127,7 +139,11 @@ export default function PrescriptionScreen({ meds }) {
           <Loader2 className="spin" size={22} aria-hidden="true" />
           <div>
             <strong>Leyendo la receta…</strong>
-            <p className="help">Esto puede tardar unos segundos. Todo se procesa en tu teléfono.</p>
+            <p className="help">
+              {state.attempt >= 2
+                ? 'Probando de otra forma (por si la foto está girada o la letra es clara)…'
+                : 'Esto puede tardar unos segundos. Todo se procesa en tu teléfono.'}
+            </p>
           </div>
           <div className="progress"><div style={{ width: `${(state.progress || 0) * 100}%` }} /></div>
         </div>
@@ -139,12 +155,13 @@ export default function PrescriptionScreen({ meds }) {
           <div>
             <strong>No pudimos reconocer medicamentos</strong>
             <p className="help">
-              Prueba con una foto más cercana, con buena luz y la receta plana. Las recetas escritas a mano suelen ser
-              difíciles de leer: en ese caso escribe los nombres.
+              {letters(rawText) > 20
+                ? 'Leímos texto, pero no reconocimos el nombre y la dosis de un medicamento. Revisa lo leído y deja una línea por medicamento (ej. "Rosvel 10 mg").'
+                : 'Prueba con una foto más cercana, con buena luz y la receta plana. Las recetas escritas a mano suelen ser difíciles de leer: en ese caso escribe los nombres.'}
             </p>
           </div>
           <button className="btn btn-tonal sm" onClick={() => setState({ step: 'manual' })}>
-            <Keyboard size={16} aria-hidden="true" /> Escribir
+            <Keyboard size={16} aria-hidden="true" /> {letters(rawText) > 20 ? 'Ver lo leído' : 'Escribir'}
           </button>
         </div>
       )}

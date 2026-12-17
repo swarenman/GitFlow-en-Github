@@ -99,9 +99,9 @@ export async function scanExpiryDate(image, { rect, rotation = 0, onProgress, ex
  * Lee todo el texto del envase con la posición/tamaño de cada palabra
  * (para adivinar el nombre: suele ser el texto más grande).
  */
-export async function readPackageText(image, { onProgress, psm = '11', gray = true, width = 1600 } = {}) {
+export async function readPackageText(image, { onProgress, psm = '11', gray = true, width = 1600, rotation = 0 } = {}) {
   const img = await loadImage(image);
-  let canvas = cropRotateScale(img, undefined, 0, width);
+  let canvas = cropRotateScale(img, undefined, rotation, width);
   if (gray) {
     const g = document.createElement('canvas');
     g.width = canvas.width;

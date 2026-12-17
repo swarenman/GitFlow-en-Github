@@ -68,12 +68,23 @@ function cleanName(raw) {
   return titleCase(words.slice(0, 4).join(' '));
 }
 
+/** Errores típicos del lector en las dosis: "10 rng", "10mq", "1O mg", "5O0 mg". */
+function fixOcr(line) {
+  return line
+    .replace(/(\d)\s?(rng|nng|rnq|mq|m9|rn9)(?![a-z])/gi, '$1 mg')
+    .replace(/\b(\d+)[oO](\d*)(?=\s?(mg|mcg|g|ml)\b)/gi, (m, a, b) => `${a}0${b.replace(/[oO]/g, '0')}`)
+    .replace(/\b[oO](\d+)(?=\s?(mg|mcg|g|ml)\b)/gi, '0$1');
+}
+
 /**
  * Extrae los medicamentos de un texto de receta (leído por OCR o escrito).
  * Devuelve [{ id, name, active, dosage, instructions }].
  */
 export function parsePrescription(text) {
-  const lines = (text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = (text || '')
+    .split(/\r?\n/)
+    .map((l) => fixOcr(l).trim())
+    .filter(Boolean);
   const items = [];
   let last = null;
   for (const line of lines) {
