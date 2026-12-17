@@ -9,6 +9,7 @@ import { stockText } from '../lib/meds.js';
 import { formatDate } from '../lib/dates.js';
 import { navigate } from '../lib/router.js';
 import { PharmacyPrices } from '../components/Pharmacies.jsx';
+import { detectActiveAuto } from '../lib/autofill.js';
 
 const STORE = 'botiquin-receta';
 
@@ -75,10 +76,40 @@ export default function PrescriptionScreen({ meds }) {
     setState({ step: 'idle' });
   };
 
-  const results = useMemo(() => (items || []).map((it) => ({ item: it, match: matchOwned(it, meds) })), [items, meds]);
+  // Nombres comerciales (ej. "Rosvel"): se busca su principio activo para encontrar en el botiquín
+  // otra marca o genérico equivalente (ej. Rosuvastatina) antes de decir que falta.
+  const [looking, setLooking] = useState(() => new Set());
+  useEffect(() => {
+    const todo = (items || []).filter((it) => !it.active && !it.activeChecked && !it.editing && it.name.trim().length >= 3);
+    if (!todo.length) return undefined;
+    let alive = true;
+    setLooking(new Set(todo.map((it) => it.id)));
+    Promise.all(
+      todo.map(async (it) => {
+        let active = '';
+        try {
+          active = await detectActiveAuto({ name: it.name, dosage: it.dosage });
+        } catch {
+          /* sin conexión: se reintenta la próxima vez */
+          return;
+        }
+        if (!alive) return;
+        setItems((list) => list && list.map((x) => (x.id === it.id && x.name === it.name ? { ...x, active: active || '', activeChecked: true } : x)));
+      })
+    ).finally(() => alive && setLooking(new Set()));
+    return () => {
+      alive = false;
+    };
+  }, [items]);
+
+  const results = useMemo(
+    () => (items || []).map((it) => ({ item: it, match: matchOwned(it, meds), looking: looking.has(it.id) })),
+    [items, meds, looking]
+  );
   const have = results.filter((r) => r.match?.ok);
   const check = results.filter((r) => r.match && !r.match.ok);
-  const missing = results.filter((r) => !r.match);
+  const missing = results.filter((r) => !r.match && !r.looking);
+  const pending = results.filter((r) => !r.match && r.looking);
 
   const update = (id, patch) => setItems((list) => list.map((it) => (it.id === id ? { ...it, ...patch } : it)));
   const remove = (id) => setItems((list) => list.filter((it) => it.id !== id));
@@ -156,8 +187,8 @@ export default function PrescriptionScreen({ meds }) {
           )}
 
           <ul className="rx-list">
-            {[...missing, ...check, ...have].map(({ item, match }) => (
-              <RxItem key={item.id} item={item} match={match} onChange={(p) => update(item.id, p)} onRemove={() => remove(item.id)} />
+            {[...pending, ...missing, ...check, ...have].map(({ item, match, looking: busy }) => (
+              <RxItem key={item.id} item={item} match={match} looking={busy} onChange={(p) => update(item.id, p)} onRemove={() => remove(item.id)} />
             ))}
           </ul>
 
@@ -230,18 +261,23 @@ function SummaryPill({ tone, n, label }) {
   );
 }
 
-function RxItem({ item, match, onChange, onRemove }) {
+function RxItem({ item, match, looking, onChange, onRemove }) {
   const [editing, setEditing] = useState(Boolean(item.editing) || !item.name);
-  const status = !match ? 'missing' : match.ok ? 'have' : 'check';
-  const Icon = { have: CheckCircle2, check: TriangleAlert, missing: XCircle }[status];
-  const label = { have: 'Lo tienes', check: 'Lo tienes, pero revisa', missing: 'No lo tienes' }[status];
+  const status = !match ? (looking ? 'looking' : 'missing') : match.ok ? 'have' : 'check';
+  const Icon = { have: CheckCircle2, check: TriangleAlert, missing: XCircle, looking: Loader2 }[status];
+  const label = {
+    have: match?.equivalent ? 'Lo tienes (otra marca, mismo principio activo)' : 'Lo tienes',
+    check: match?.equivalent ? 'Tienes otra marca con el mismo principio activo, pero revisa' : 'Lo tienes, pero revisa',
+    missing: 'No lo tienes',
+    looking: 'Buscando su principio activo en tu botiquín…',
+  }[status];
 
   if (editing) {
     return (
       <li className="card rx-item rx-edit">
         <div className="field">
           <label htmlFor={`rx-n-${item.id}`}>Nombre o principio activo</label>
-          <input id={`rx-n-${item.id}`} value={item.name} onChange={(e) => onChange({ name: e.target.value, active: '' })} autoFocus placeholder="Ej: Amoxicilina" />
+          <input id={`rx-n-${item.id}`} value={item.name} onChange={(e) => onChange({ name: e.target.value, active: '', activeChecked: false })} autoFocus placeholder="Ej: Amoxicilina" />
         </div>
         <div className="field">
           <label htmlFor={`rx-d-${item.id}`}>Concentración (opcional)</label>
@@ -280,9 +316,14 @@ function RxItem({ item, match, onChange, onRemove }) {
         </button>
       </div>
 
-      <p className={`rx-status rx-status-${status}`}>
-        <Icon size={18} aria-hidden="true" /> {label}
+      <p className={`rx-status rx-status-${status}`} role={status === 'looking' ? 'status' : undefined}>
+        <Icon size={18} aria-hidden="true" className={status === 'looking' ? 'spin' : undefined} /> {label}
       </p>
+      {match?.equivalent && (
+        <p className="help rx-equiv">
+          {item.name} contiene {item.active}, igual que {match.med.name}. Confirma con tu médico o farmacéutico si puedes usarlo en su lugar.
+        </p>
+      )}
 
       {match && (
         <button className="rx-owned" onClick={() => navigate(`med/${match.med.id}`)}>
@@ -301,7 +342,7 @@ function RxItem({ item, match, onChange, onRemove }) {
         </button>
       )}
 
-      {status !== 'have' && (
+      {status !== 'have' && status !== 'looking' && (
         <div className="rx-buy">
           <PharmacyPrices query={query} />
           {!match && (

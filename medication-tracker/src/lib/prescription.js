@@ -149,7 +149,10 @@ export function matchOwned(item, meds) {
     if (sameDose) score += 1;
     const usable = expiryStatus(m.expiryDate) !== 'expired' && stockStatus(m) !== 'empty';
     if (usable) score += 0.5;
-    if (!best || score > best.score) best = { med: m, score, sameDose, usable };
+    // ¿Coincide el nombre, o solo el principio activo? (otra marca o genérico: ej. Rosvel ↔ Rosuvastatina)
+    const own = new Set([...tokens(m.name), ...tokens(m.officialName)]);
+    const byName = tokens(item.name).some((t) => own.has(t));
+    if (!best || score > best.score) best = { med: m, score, sameDose, usable, byName };
   }
   if (!best) return null;
   const issues = [];
@@ -158,7 +161,8 @@ export function matchOwned(item, meds) {
   else if (expiryStatus(best.med.expiryDate) === 'soon') issues.push('El que tienes vence pronto');
   if (stockStatus(best.med) === 'empty') issues.push('Se te acabó');
   else if (stockStatus(best.med) === 'low') issues.push('Te quedan pocas unidades');
-  return { med: best.med, issues, ok: best.sameDose && best.usable };
+  const equivalent = !best.byName && Boolean(item.active) && normalize(item.active) !== normalize(item.name);
+  return { med: best.med, issues, ok: best.sameDose && best.usable, equivalent };
 }
 
 /* ---------- Farmacias ---------- */

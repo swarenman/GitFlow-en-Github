@@ -1774,6 +1774,8 @@ button.list-row:hover {
 .rx-status-have { color: var(--ok); }
 .rx-status-check { color: var(--soon); }
 .rx-status-missing { color: var(--danger); }
+.rx-status-looking { color: var(--text-2); }
+.rx-equiv { margin: 4px 0 0; }
 .rx-owned {
   display: flex;
   gap: 10px;
